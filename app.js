@@ -410,6 +410,27 @@
     }
 
     if (member.provider === "anthropic") {
+      if (/^sk-or-/i.test(key)) {
+        const orModel = model.includes("/") ? model : "anthropic/claude-sonnet-4.5";
+        const data = await fetchJSON("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + key,
+            "HTTP-Referer": location.origin,
+            "X-Title": "Jaei Office"
+          },
+          body: JSON.stringify({
+            model: orModel,
+            max_tokens: 512,
+            messages: [{ role: "system", content: sys }, { role: "user", content: hi }]
+          })
+        });
+        const out = data && data.choices && data.choices[0] && data.choices[0].message &&
+          data.choices[0].message.content;
+        if (!out) throw new Error("빈 응답을 받았어요");
+        return out.trim();
+      }
       const data = await fetchJSON("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
