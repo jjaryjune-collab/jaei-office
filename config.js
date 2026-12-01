@@ -25,7 +25,7 @@ window.OFFICE_CONFIG = {
   /* ── AI 모델 기본값 ──────────────────────────────────────
      설정(⚙️)에서 브라우저별로 바꿀 수 있습니다. */
   models: {
-    gemini:    "gemini-2.5-flash",
+    gemini:    "gemini-3.1-flash-lite",
     openai:    "gpt-4o-mini",
     anthropic: "claude-sonnet-4-5"
   },
