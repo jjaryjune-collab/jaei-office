@@ -18,7 +18,6 @@
     { id: "js",     name: "지수피클", role: "비서",    room: "meeting", avatar: "assets/char_js.webp",     accent: "#5F9E7A" },
     { id: "gemini", name: "재미",     role: "AI 초대", room: "lounge",  avatar: "assets/char_gemini.webp", accent: "#7B7BE0", provider: "gemini" },
     { id: "gpt1",   name: "채니",     role: "AI 초대", room: "work",    avatar: "assets/char_gpt1.webp",   accent: "#2E9E86", provider: "openai" },
-    { id: "gpt2",   name: "채니2",    role: "AI 초대", room: "work",    avatar: "assets/char_gpt2.webp",   accent: "#E09A2B", provider: "openai" },
     { id: "claude", name: "클로",     role: "AI 초대", room: "lounge",  avatar: "assets/char_claude.webp", accent: "#C2643C", provider: "anthropic" }
   ];
   const M = {};
@@ -776,7 +775,7 @@
     const el = $("#composerHint");
     if (!el) return;
     if (!missing.length) {
-      el.textContent = "✨ @재미 · @채니 · @채니2 · @클로 연결됨 — 부르면 바로 답해요.";
+      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — 부르면 바로 답해요.";
     } else {
       el.textContent = "@" + missing.map(m => m.name).join(" · @") + " 은(는) ⚙️ 설정에서 API 키를 넣으면 답해요.";
     }
