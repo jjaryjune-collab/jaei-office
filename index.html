@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F7F0E6">
+<title>재이 비서실</title>
+<meta name="description" content="재이님 합동 비서실 — 대장 됴아와 비서 7명이 함께 쓰는 오피스 웹앱">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- ── 상단 바 ───────────────────────────────────────────── -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="emblem" aria-hidden="true"><span>👑</span></div>
+      <div class="brand-text">
+        <h1>재이 비서실</h1>
+        <p class="brand-sub"><span class="dot"></span><span id="ownerLabel">재이님 전용</span></p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btnSettings" title="설정" aria-label="설정">⚙️</button>
+      <span class="pill pill-live" id="connPill"><span class="dot"></span><span id="connText">연결 중</span></span>
+    </div>
+  </header>
+
+  <!-- ── 탭 ──────────────────────────────────────────────── -->
+  <nav class="tabs" id="tabs" role="tablist" aria-label="비서실 메뉴">
+    <button class="tab is-active" data-tab="map" role="tab" aria-selected="true"><span class="tab-ico">🗺️</span>오피스 맵</button>
+    <button class="tab" data-tab="meeting" role="tab" aria-selected="false"><span class="tab-ico">💬</span>회의실<span class="tab-badge" id="meetingBadge" hidden></span></button>
+    <button class="tab" data-tab="work" role="tab" aria-selected="false"><span class="tab-ico">📋</span>작업실</button>
+    <button class="tab" data-tab="status" role="tab" aria-selected="false"><span class="tab-ico">📊</span>비서현황</button>
+    <button class="tab" data-tab="limit" role="tab" aria-selected="false"><span class="tab-ico">⚡</span>AI한도</button>
+    <button class="tab" data-tab="memo" role="tab" aria-selected="false"><span class="tab-ico">📝</span>메모</button>
+  </nav>
+
+  <main class="main">
+
+    <!-- ── 1. 오피스 맵 ──────────────────────────────────── -->
+    <section class="panel is-active" data-panel="map">
+      <div class="hero">
+        <span class="hero-tag">👑 재이 비서실 본부</span>
+        <h2 id="heroTitle">재이님, 비서 7명이 대기 중이에요</h2>
+        <p>방을 눌러 들어가 보세요. 방마다 비서들이 일하고 있어요.</p>
+      </div>
+
+      <div class="map-controls">
+        <div class="seg" role="group" aria-label="맵 스타일">
+          <button class="seg-btn" data-view="basic">🗺️ 기본</button>
+          <button class="seg-btn is-active" data-view="clay">🧸 클레이</button>
+        </div>
+        <button class="chip chip-btn" id="motionBtn" aria-pressed="true">✨ 움직임 <b>ON</b></button>
+      </div>
+
+      <div class="chips">
+        <span class="chip" id="chipRooms">🟢 4개 방 가동</span>
+        <span class="chip" id="chipMembers">👥 ON 8명</span>
+      </div>
+
+      <div class="map-wrap clay motion" id="mapWrap">
+        <img class="map-img" src="assets/office_map.webp" alt="클레이 오피스 맵" draggable="false">
+        <div class="basic-floor" id="basicFloor"></div>
+
+        <button class="zone" data-zone="cmd" style="left:29%;top:3%;width:43%;height:45%" aria-label="지휘실 열기">
+          <span class="zone-label">👑 지휘실</span>
+        </button>
+        <button class="zone" data-zone="meeting" style="left:2.5%;top:35%;width:40%;height:42%" aria-label="대회의실 열기">
+          <span class="zone-label">🗂️ 대회의실</span>
+        </button>
+        <button class="zone" data-zone="lounge" style="left:67%;top:43%;width:30%;height:41%" aria-label="라운지 열기">
+          <span class="zone-label">☕ 라운지</span>
+        </button>
+        <button class="zone" data-zone="work" style="left:32%;top:52%;width:34%;height:32%" aria-label="작업실 열기">
+          <span class="zone-label">🖥️ 작업실</span>
+        </button>
+
+        <div class="actors" id="actors"></div>
+      </div>
+
+      <div class="zone-detail" id="zoneDetail" hidden></div>
+
+      <p class="map-foot">💡 비서를 누르면 상태·최근 대화·한도를 볼 수 있어요. 방을 누르면 그 방 비서만 모아 봅니다.</p>
+    </section>
+
+    <!-- ── 2. 회의실 ─────────────────────────────────────── -->
+    <section class="panel" data-panel="meeting">
+      <div class="meeting-grid">
+        <aside class="room-list" id="roomList" aria-label="회의방 목록"></aside>
+        <div class="chat card">
+          <div class="chat-head">
+            <div class="chat-title">
+              <h3 id="chatRoomName">대회의실</h3>
+              <p id="chatRoomDesc">다 같이 모여 이야기하는 방</p>
+            </div>
+            <div class="chat-faces" id="chatFaces"></div>
+          </div>
+          <div class="chat-body" id="chatBody" aria-live="polite"></div>
+          <form class="composer" id="composer" autocomplete="off">
+            <div class="mention-bar" id="mentionBar"></div>
+            <div class="composer-row">
+              <textarea id="msgInput" rows="1" placeholder="메시지 입력 (@로 비서 부르기)" aria-label="메시지 입력"></textarea>
+              <button class="send-btn" id="sendBtn" type="submit" aria-label="보내기">전송</button>
+            </div>
+            <div class="mention-pop" id="mentionPop" hidden></div>
+            <p class="composer-hint" id="composerHint">@제미나이·@GPT1·@GPT2·@클로드는 API 키를 넣으면 바로 답해요.</p>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── 3. 작업실 ─────────────────────────────────────── -->
+    <section class="panel" data-panel="work">
+      <div class="section-head">
+        <div>
+          <h2>작업실</h2>
+          <p>오늘 할 일을 비서에게 맡기고 진행 상황을 봅니다.</p>
+        </div>
+        <button class="btn btn-ghost" id="taskFormToggle">＋ 새 작업</button>
+      </div>
+
+      <form class="task-form card" id="taskForm" hidden>
+        <input type="text" id="taskTitle" placeholder="작업 제목 (예: 블로그 5편 초안)" required>
+        <select id="taskOwner" aria-label="담당 비서"></select>
+        <button class="btn btn-primary" type="submit">추가</button>
+      </form>
+
+      <div class="kanban" id="kanban"></div>
+    </section>
+
+    <!-- ── 4. 비서현황 ───────────────────────────────────── -->
+    <section class="panel" data-panel="status">
+      <div class="section-head">
+        <div>
+          <h2>비서현황</h2>
+          <p>대장 됴아와 비서 7명의 지금 상태입니다.</p>
+        </div>
+        <span class="pill pill-soft" id="statusUpdated">방금 갱신</span>
+      </div>
+      <div class="member-grid" id="memberGrid"></div>
+    </section>
+
+    <!-- ── 5. AI한도 ─────────────────────────────────────── -->
+    <section class="panel" data-panel="limit">
+      <div class="section-head">
+        <div>
+          <h2>AI한도</h2>
+          <p>초대 AI 비서의 이번 달 사용량과 AI 전용 포털 토큰을 관리합니다.</p>
+        </div>
+      </div>
+      <div class="limit-list" id="limitList"></div>
+
+      <div class="card portal-card">
+        <div class="portal-head">
+          <h3>🤖 AI 전용 포털</h3>
+          <a class="btn btn-ghost" id="portalOpen" href="ai.html" target="_blank" rel="noopener">ai.html 열기 ↗</a>
+        </div>
+        <p class="portal-desc">토큰 하나로 방·메시지·작업 상태를 <b>초경량 텍스트</b>로 읽고 씁니다. (CSS·이미지 0개, <code>?token=ai_…</code>)</p>
+        <div class="portal-row">
+          <input type="text" id="tokenLabel" placeholder="토큰 이름 (예: 재이-노트북)" aria-label="토큰 이름">
+          <button class="btn btn-primary" id="tokenMake">토큰 발급</button>
+        </div>
+        <ul class="token-list" id="tokenList"></ul>
+      </div>
+    </section>
+
+    <!-- ── 6. 메모 ───────────────────────────────────────── -->
+    <section class="panel" data-panel="memo">
+      <div class="section-head">
+        <div>
+          <h2>메모</h2>
+          <p>떠오른 생각, 재이님 지시, 다음에 할 일을 짧게 적어 둡니다.</p>
+        </div>
+        <span class="pill pill-soft" id="memoCount">0개</span>
+      </div>
+      <form class="memo-form card" id="memoForm">
+        <textarea id="memoInput" rows="2" placeholder="메모를 입력하세요" aria-label="메모 입력"></textarea>
+        <div class="memo-form-row">
+          <label class="pin-label"><input type="checkbox" id="memoPin"> 상단 고정</label>
+          <button class="btn btn-primary" type="submit">저장</button>
+        </div>
+      </form>
+      <div class="memo-list" id="memoList"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>재이 비서실 · 대장 됴아</span>
+    <span class="foot-sep">·</span>
+    <span id="footMode">로컬 데모 모드</span>
+  </footer>
+</div>
+
+<!-- ── 설정 모달 ─────────────────────────────────────────── -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-backdrop" data-close="settings"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <h3 id="settingsTitle">⚙️ 설정</h3>
+      <button class="icon-btn" data-close="settings" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">API 키는 <b>이 브라우저(localStorage)에만</b> 저장되고 서버로 보내지 않아요. 공용 PC에서는 쓰지 마세요.</p>
+
+      <div class="field">
+        <label for="keyGemini">Gemini API 키 <span class="who">@제미나이</span></label>
+        <div class="key-row">
+          <input type="password" id="keyGemini" placeholder="AIza..." autocomplete="off" spellcheck="false">
+          <button class="btn btn-mini" data-toggle-key="keyGemini">보기</button>
+        </div>
+        <input type="text" class="model-input" id="modelGemini" placeholder="모델" aria-label="Gemini 모델">
+      </div>
+
+      <div class="field">
+        <label for="keyOpenAI">OpenAI API 키 <span class="who">@GPT1 · @GPT2</span></label>
+        <div class="key-row">
+          <input type="password" id="keyOpenAI" placeholder="sk-..." autocomplete="off" spellcheck="false">
+          <button class="btn btn-mini" data-toggle-key="keyOpenAI">보기</button>
+        </div>
+        <input type="text" class="model-input" id="modelOpenAI" placeholder="모델" aria-label="OpenAI 모델">
+      </div>
+
+      <div class="field">
+        <label for="keyAnthropic">Anthropic(Claude) API 키 <span class="who">@클로드</span></label>
+        <div class="key-row">
+          <input type="password" id="keyAnthropic" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">
+          <button class="btn btn-mini" data-toggle-key="keyAnthropic">보기</button>
+        </div>
+        <input type="text" class="model-input" id="modelAnthropic" placeholder="모델" aria-label="Claude 모델">
+      </div>
+
+      <div class="field">
+        <label for="ownerName">비서실 주인 이름</label>
+        <input type="text" id="ownerName" placeholder="재이">
+      </div>
+
+      <div class="conn-box">
+        <div class="conn-line"><span>실시간 동기화</span><b id="connState">로컬 데모</b></div>
+        <p class="conn-help" id="connHelp">config.js에 Firebase 키를 넣으면 여러 기기가 실시간으로 이어집니다.</p>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="btnClearKeys">키 모두 지우기</button>
+      <button class="btn btn-primary" data-close="settings" id="btnSaveSettings">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 비서 상세 시트 ────────────────────────────────────── -->
+<div class="modal" id="memberModal" hidden>
+  <div class="modal-backdrop" data-close="member"></div>
+  <div class="modal-card modal-narrow" role="dialog" aria-modal="true" aria-labelledby="memberName">
+    <div class="modal-head">
+      <h3 id="memberName">비서</h3>
+      <button class="icon-btn" data-close="member" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body" id="memberBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" data-close="member">닫기</button>
+      <button class="btn btn-primary" id="memberCall">회의실에서 부르기</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1208 @@
+/* ============================================================
+   재이 비서실 — app.js
+   사람용 비서실 웹앱 · Firebase Realtime DB(선택) + 로컬 데모
+   ============================================================ */
+(function () {
+  "use strict";
+
+  /* ── 0. 기본 정의 ─────────────────────────────────────── */
+  const CFG = window.OFFICE_CONFIG || {};
+  const DEMO_KEY = CFG.demoStoreKey || "jaei_office_v1";
+  const KEYS_KEY = "jaei_office_keys";
+  const OWNER_KEY = "jaei_office_owner";
+
+  const MEMBERS = [
+    { id: "doa",    name: "됴아",     role: "대장",    room: "cmd",     avatar: "assets/char_doa.webp",    accent: "#C08A3E", crown: true },
+    { id: "cherry", name: "체리",     role: "비서",    room: "meeting", avatar: "assets/char_cherry.webp", accent: "#D4543F" },
+    { id: "mom",    name: "엄마피클", role: "비서",    room: "meeting", avatar: "assets/char_mom.webp",    accent: "#7A9A5B" },
+    { id: "js",     name: "지수피클", role: "비서",    room: "meeting", avatar: "assets/char_js.webp",     accent: "#5F9E7A" },
+    { id: "gemini", name: "제미나이", role: "AI 초대", room: "lounge",  avatar: "assets/char_gemini.webp", accent: "#7B7BE0", provider: "gemini" },
+    { id: "gpt1",   name: "GPT1",     role: "AI 초대", room: "work",    avatar: "assets/char_gpt1.webp",   accent: "#2E9E86", provider: "openai" },
+    { id: "gpt2",   name: "GPT2",     role: "AI 초대", room: "work",    avatar: "assets/char_gpt2.webp",   accent: "#E09A2B", provider: "openai" },
+    { id: "claude", name: "클로드",   role: "AI 초대", room: "lounge",  avatar: "assets/char_claude.webp", accent: "#C2643C", provider: "anthropic" }
+  ];
+  const M = {};
+  MEMBERS.forEach(m => { M[m.id] = m; });
+
+  const ROOMS = [
+    { id: "cmd",     name: "지휘실",   ico: "👑", desc: "대장 됴아가 지시를 정리하는 방" },
+    { id: "meeting", name: "대회의실", ico: "🗂️", desc: "다 같이 모여 이야기하는 방" },
+    { id: "lounge",  name: "라운지",   ico: "☕", desc: "잠깐 쉬어가며 이야기하는 방" },
+    { id: "work",    name: "작업실",   ico: "🖥️", desc: "맡은 일과 진행 상황을 공유하는 방" }
+  ];
+  const R = {};
+  ROOMS.forEach(r => { R[r.id] = r; });
+
+  const SPOTS = {
+    cmd:     [{ x: 52.5, y: 26 }],
+    meeting: [{ x: 17, y: 43 }, { x: 31, y: 50 }, { x: 13.5, y: 58 }],
+    lounge:  [{ x: 79, y: 51 }, { x: 87.5, y: 67 }],
+    work:    [{ x: 36, y: 67 }, { x: 59, y: 75 }]
+  };
+
+  const PROVIDERS = {
+    gemini:    { label: "Gemini",  short: "Gemini" },
+    openai:    { label: "OpenAI",  short: "OpenAI" },
+    anthropic: { label: "Anthropic", short: "Claude" }
+  };
+
+  const STATE_LABEL = { working: "작업 중", idle: "대기", meeting: "회의 중", away: "자리 비움" };
+
+  const seedMessages = () => ({
+    meeting: [
+      { id: "s1", author: "doa", kind: "ai", text: "재이님, 오늘 대회의실에 다 모였어요. 오후에 주간 정리 한 번 돌릴까요?", ts: Date.now() - 1000 * 60 * 42 },
+      { id: "s2", author: "cherry", kind: "ai", text: "@됴아 좋아요. 저는 썸네일 시안 먼저 정리해 둘게요.", ts: Date.now() - 1000 * 60 * 38 },
+      { id: "s3", author: "me", kind: "user", text: "응 좋아. 블로그 5편은 지수피클이 봐줘.", ts: Date.now() - 1000 * 60 * 31 },
+      { id: "s4", author: "js", kind: "ai", text: "네, 초안 목차부터 잡아서 작업실에 올려둘게요. @클로드 검토도 같이 받아볼까요?", ts: Date.now() - 1000 * 60 * 27 }
+    ],
+    cmd: [], lounge: [], work: []
+  });
+
+  /* ── 1. 유틸 ──────────────────────────────────────────── */
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const esc = s => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const rand = n => Math.random().toString(36).slice(2, 2 + n);
+
+  function timeHM(ts) {
+    try {
+      return new Date(ts).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+    } catch (e) { return ""; }
+  }
+  function relTime(ts) {
+    if (!ts) return "-";
+    const d = Date.now() - ts;
+    if (d < 60000) return "방금";
+    if (d < 3600000) return Math.floor(d / 60000) + "분 전";
+    if (d < 86400000) return Math.floor(d / 3600000) + "시간 전";
+    if (d < 86400000 * 2) return "어제";
+    const dt = new Date(ts);
+    return (dt.getMonth() + 1) + "월 " + dt.getDate() + "일";
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $("#toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("is-on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("is-on"), 2300);
+  }
+
+  /* ── 2. 저장소 (Firebase / 로컬 데모) ──────────────────── */
+  const Store = (function () {
+    const fbCfg = CFG.firebase || {};
+    const isLive = !!(fbCfg.apiKey && fbCfg.databaseURL &&
+      !/YOUR_/i.test(fbCfg.apiKey) && !/YOUR_/i.test(fbCfg.databaseURL));
+
+    let mode = "demo";
+    let dbRef = null;
+    let cache = null;
+    const listeners = [];
+
+    function defaultState() {
+      const members = {};
+      MEMBERS.forEach(m => {
+        members[m.id] = {
+          state: m.id === "doa" ? "working" : (m.provider ? "idle" : "working"),
+          note: m.id === "doa" ? "오늘 지시와 일정을 정리하고 있어요"
+            : m.id === "cherry" ? "썸네일 시안을 다듬는 중"
+            : m.id === "mom" ? "오늘 응모 목록을 확인하고 있어요"
+            : m.id === "js" ? "블로그 초안 목차를 잡는 중"
+            : m.id === "gemini" ? "라운지에서 대기 중"
+            : m.id === "gpt1" ? "작업실에서 자료를 정리하는 중"
+            : m.id === "gpt2" ? "작업실에서 초안을 쓰는 중"
+            : "라운지에서 대기 중",
+          ts: Date.now()
+        };
+      });
+      return {
+        meta: { seeded: true, createdAt: Date.now(), version: 1 },
+        members: members,
+        messages: seedMessages(),
+        tasks: [
+          { id: "t1", title: "이번 주 콘텐츠 목록 정리", owner: "doa", status: "doing", ts: Date.now() - 1000 * 60 * 90 },
+          { id: "t2", title: "블로그 5편 초안 목차", owner: "js", status: "requested", ts: Date.now() - 1000 * 60 * 50 },
+          { id: "t3", title: "썸네일 A/B 시안", owner: "cherry", status: "requested", ts: Date.now() - 1000 * 60 * 40 },
+          { id: "t4", title: "매일 응모 3건 확인", owner: "mom", status: "done", ts: Date.now() - 1000 * 60 * 200 }
+        ],
+        memos: [
+          { id: "n1", text: "비서실 오픈 — 방마다 비서 자리 확인하고, AI 초대 4명 키 넣기.", pin: true, ts: Date.now() - 1000 * 60 * 60 * 3 }
+        ],
+        limits: {
+          gemini: { used: 42, calls: 12, cap: 500 },
+          gpt1:   { used: 118, calls: 21, cap: 500 },
+          gpt2:   { used: 96, calls: 17, cap: 500 },
+          claude: { used: 64, calls: 9,  cap: 500 }
+        },
+        tokens: {},
+        presence: {}
+      };
+    }
+
+    function normalize(raw) {
+      const d = raw && typeof raw === "object" ? clone(raw) : {};
+      const base = defaultState();
+      const out = {
+        meta: d.meta || base.meta,
+        members: {},
+        messages: {},
+        tasks: [],
+        memos: [],
+        limits: d.limits || base.limits,
+        tokens: d.tokens || {},
+        presence: d.presence || {}
+      };
+      MEMBERS.forEach(m => {
+        const src = (d.members && d.members[m.id]) || {};
+        out.members[m.id] = {
+          state: src.state || base.members[m.id].state,
+          note: src.note || base.members[m.id].note,
+          ts: src.ts || Date.now()
+        };
+      });
+      ROOMS.forEach(r => {
+        const src = d.messages && d.messages[r.id];
+        out.messages[r.id] = toArray(src).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      });
+      out.tasks = toArray(d.tasks).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      out.memos = toArray(d.memos).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      return out;
+    }
+
+    function toArray(obj) {
+      if (!obj) return [];
+      if (Array.isArray(obj)) return obj.filter(Boolean);
+      return Object.keys(obj).map(k => {
+        const v = obj[k];
+        if (v && typeof v === "object") return Object.assign({ id: v.id || k }, v);
+        return null;
+      }).filter(Boolean);
+    }
+
+    function readLocal() {
+      try { return JSON.parse(localStorage.getItem(DEMO_KEY) || "null"); }
+      catch (e) { return null; }
+    }
+    function writeLocal(d) {
+      try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (e) { /* 용량 초과 등 */ }
+    }
+
+    function emit() { listeners.forEach(fn => { try { fn(cache); } catch (e) { console.error(e); } }); }
+
+    function walk(obj, path, create) {
+      const parts = path.split("/").filter(Boolean);
+      let cur = obj;
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (i === parts.length - 1) return { parent: cur, key: p };
+        if (cur[p] == null || typeof cur[p] !== "object") {
+          if (!create) return { parent: null, key: p };
+          cur[p] = {};
+        }
+        cur = cur[p];
+      }
+      return { parent: cur, key: parts[parts.length - 1] };
+    }
+
+    function demoSet(path, value) {
+      const raw = readLocal() || defaultState();
+      const { parent, key } = walk(raw, path, true);
+      if (!parent) return;
+      parent[key] = value;
+      writeLocal(raw);
+      cache = normalize(raw);
+      emit();
+    }
+    function demoUpdate(path, patch) {
+      const raw = readLocal() || defaultState();
+      const { parent, key } = walk(raw, path, true);
+      if (!parent) return;
+      parent[key] = Object.assign({}, parent[key] || {}, patch);
+      writeLocal(raw);
+      cache = normalize(raw);
+      emit();
+    }
+    function demoRemove(path) {
+      const raw = readLocal() || defaultState();
+      const { parent, key } = walk(raw, path, true);
+      if (!parent) return;
+      delete parent[key];
+      writeLocal(raw);
+      cache = normalize(raw);
+      emit();
+    }
+    function demoPush(path, value) {
+      const raw = readLocal() || defaultState();
+      const { parent, key } = walk(raw, path, true);
+      if (!parent) return "";
+      if (!parent[key] || typeof parent[key] !== "object" || Array.isArray(parent[key])) parent[key] = {};
+      const id = "k" + Date.now().toString(36) + rand(4);
+      parent[key][id] = Object.assign({ id: id }, value);
+      writeLocal(raw);
+      cache = normalize(raw);
+      emit();
+      return id;
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        if (document.querySelector('script[src="' + src + '"]')) return resolve();
+        const s = document.createElement("script");
+        s.src = src; s.async = true;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error("CDN 로드 실패: " + src));
+        document.head.appendChild(s);
+      });
+    }
+
+    function initDemo() {
+      mode = "demo";
+      let raw = readLocal();
+      if (!raw || !raw.meta || !raw.meta.seeded) {
+        raw = defaultState();
+        writeLocal(raw);
+      }
+      cache = normalize(raw);
+      window.addEventListener("storage", e => {
+        if (e.key !== DEMO_KEY) return;
+        cache = normalize(readLocal() || defaultState());
+        emit();
+      });
+      return "demo";
+    }
+
+    async function init() {
+      if (!isLive) return initDemo();
+      try {
+        // Firebase compat v10 CDN
+        await loadScript("https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js");
+        await loadScript("https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js");
+        if (!window.firebase) throw new Error("Firebase SDK를 불러오지 못했어요.");
+        if (!firebase.apps.length) firebase.initializeApp(fbCfg);
+        const db = firebase.database();
+        dbRef = db.ref("office");
+        const snap = await dbRef.get();
+        if (!snap.exists()) await dbRef.set(defaultState());
+        dbRef.on("value", s => {
+          cache = normalize(s.val() || defaultState());
+          emit();
+        });
+        mode = "live";
+        return "live";
+      } catch (err) {
+        console.warn("[재이 비서실] Firebase 연결 실패 → 로컬 데모로 엽니다", err);
+        dbRef = null;
+        return initDemo();
+      }
+    }
+
+    return {
+      init: init,
+      mode: () => mode,
+      isLive: () => isLive,
+      state: () => cache || normalize(defaultState()),
+      onChange: fn => { listeners.push(fn); if (cache) fn(cache); },
+      set: (path, value) => { if (mode === "live" && dbRef) dbRef.child(path).set(value); else demoSet(path, value); },
+      update: (path, patch) => { if (mode === "live" && dbRef) dbRef.child(path).update(patch); else demoUpdate(path, patch); },
+      remove: path => { if (mode === "live" && dbRef) dbRef.child(path).remove(); else demoRemove(path); },
+      push: (path, value) => { if (mode === "live" && dbRef) return dbRef.child(path).push(value).key; return demoPush(path, value); }
+    };
+  })();
+
+  /* ── 3. API 키 ────────────────────────────────────────── */
+  function getKeyStore() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEYS_KEY) || "{}");
+      return { gemini: d.gemini || "", openai: d.openai || "", anthropic: d.anthropic || "", models: d.models || {} };
+    } catch (e) { return { gemini: "", openai: "", anthropic: "", models: {} }; }
+  }
+  function saveKeyStore(d) {
+    try { localStorage.setItem(KEYS_KEY, JSON.stringify(d)); } catch (e) { /* ignore */ }
+  }
+  function modelFor(member) {
+    const ks = getKeyStore();
+    const def = (CFG.models || {})[member.provider] || "";
+    return (ks.models && ks.models[member.provider]) || def;
+  }
+  function hasKey(provider) { return !!getKeyStore()[provider]; }
+  function ownerName() { return localStorage.getItem(OWNER_KEY) || CFG.owner || "재이"; }
+
+  /* ── 4. AI 호출 ───────────────────────────────────────── */
+  function systemPrompt(member) {
+    const base = "너는 '재이 비서실'에서 일하는 AI 비서 '" + member.name + "'이야. " +
+      "재이님과 비서 동료들이 함께 쓰는 회의실 채팅이다. 한국어로 친근하고 짧게(2~4문장) 답해. " +
+      "확실하지 않은 사실은 지어내지 말고 모른다고 말해. 이름을 앞에 붙이지 말고 대답만 해.";
+    if (member.provider === "gemini") return base + " 너는 추론과 요약을 잘하는 Gemini 비서야.";
+    if (member.provider === "openai") return base + " 너는 실무 정리와 초안 작성을 맡은 GPT 비서야.";
+    if (member.provider === "anthropic") return base + " 너는 꼼꼼히 검토하고 다듬는 Claude 비서야.";
+    return base;
+  }
+
+  function transcript(S, roomId, limit) {
+    const list = (S.messages[roomId] || []).slice(-(limit || 14));
+    return list.map(m => {
+      const who = m.kind === "user" ? ownerName() : (M[m.author] ? M[m.author].name : "비서");
+      return who + ": " + m.text;
+    }).join("\n");
+  }
+
+  async function fetchJSON(url, opt, ms) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms || 30000);
+    try {
+      const res = await fetch(url, Object.assign({}, opt, { signal: ctl.signal }));
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!res.ok) {
+        const msg = (data && data.error && (data.error.message || data.error.status)) || ("HTTP " + res.status);
+        throw new Error(String(msg).slice(0, 160));
+      }
+      return data;
+    } finally { clearTimeout(t); }
+  }
+
+  async function callAI(member, S, roomId, promptText) {
+    const key = getKeyStore()[member.provider];
+    if (!key) throw new Error("API 키가 없어요");
+    const model = modelFor(member);
+    const sys = systemPrompt(member);
+    const hi = transcript(S, roomId, 14) + "\n" + ownerName() + ": " + promptText;
+
+    if (member.provider === "gemini") {
+      const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(key);
+      const data = await fetchJSON(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: sys }] },
+          contents: [{ role: "user", parts: [{ text: hi }] }],
+          generationConfig: { temperature: 0.8, maxOutputTokens: 512 }
+        })
+      });
+      const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
+        data.candidates[0].content.parts;
+      const out = (parts || []).map(p => p.text || "").join("").trim();
+      if (!out) throw new Error("빈 응답을 받았어요");
+      return out;
+    }
+
+    if (member.provider === "openai") {
+      const data = await fetchJSON("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: JSON.stringify({
+          model: model,
+          max_tokens: 512,
+          messages: [{ role: "system", content: sys }, { role: "user", content: hi }]
+        })
+      });
+      const out = data && data.choices && data.choices[0] && data.choices[0].message &&
+        data.choices[0].message.content;
+      if (!out) throw new Error("빈 응답을 받았어요");
+      return out.trim();
+    }
+
+    if (member.provider === "anthropic") {
+      const data = await fetchJSON("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true"
+        },
+        body: JSON.stringify({
+          model: model,
+          max_tokens: 512,
+          system: sys,
+          messages: [{ role: "user", content: hi }]
+        })
+      });
+      const out = (data && data.content || []).map(c => c.text || "").join("").trim();
+      if (!out) throw new Error("빈 응답을 받았어요");
+      return out;
+    }
+    throw new Error("지원하지 않는 제공자");
+  }
+
+  function bumpLimit(id, estTokens) {
+    const S = Store.state();
+    const cur = (S.limits && S.limits[id]) || { used: 0, calls: 0, cap: 500 };
+    Store.update("limits/" + id, {
+      used: Math.round((cur.used || 0) + estTokens),
+      calls: (cur.calls || 0) + 1,
+      cap: cur.cap || 500
+    });
+  }
+
+  /* ── 5. UI 상태 ───────────────────────────────────────── */
+  const ui = {
+    tab: "map",
+    view: "clay",
+    motion: true,
+    room: "meeting",
+    zone: null,
+    member: null,
+    typing: null,      // { room, memberId }
+    busy: false,
+    mentionIdx: 0,
+    mentionList: []
+  };
+
+  /* ── 6. 렌더: 헤더/탭 ─────────────────────────────────── */
+  function renderHeader() {
+    $("#ownerLabel").textContent = ownerName() + "님 전용";
+    const live = Store.mode() === "live";
+    const pill = $("#connPill");
+    pill.classList.toggle("is-live", live);
+    pill.classList.toggle("is-demo", !live);
+    $("#connText").textContent = live ? "실시간 연결" : "데모 모드";
+    $("#footMode").textContent = live ? "Firebase 실시간 연결" : "로컬 데모 모드 (이 브라우저에만 저장)";
+    $("#heroTitle").textContent = ownerName() + "님, 비서 " + (MEMBERS.length - 1) + "명이 대기 중이에요";
+    const unread = unreadCount();
+    const badge = $("#meetingBadge");
+    badge.hidden = unread === 0;
+  }
+
+  function setTab(tab) {
+    ui.tab = tab;
+    $$(".tab").forEach(b => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $$(".panel").forEach(p => p.classList.toggle("is-active", p.dataset.panel === tab));
+    if (tab === "meeting") markRoomRead(ui.room);
+    if (tab === "meeting") requestAnimationFrame(scrollChatBottom);
+  }
+
+  /* ── 7. 렌더: 오피스 맵 ───────────────────────────────── */
+  function renderMap(S) {
+    const actors = $("#actors");
+    const perRoom = {};
+    const html = MEMBERS.map(m => {
+      perRoom[m.room] = perRoom[m.room] || 0;
+      const idx = perRoom[m.room]++;
+      const spot = (SPOTS[m.room] || SPOTS.meeting)[idx % (SPOTS[m.room] || SPOTS.meeting).length];
+      const st = (S.members[m.id] && S.members[m.id].state) || "idle";
+      const delay = (idx * 0.55 + (m.room.length % 3) * 0.4).toFixed(2);
+      const dim = ui.zone && ui.zone !== m.room ? " is-dim" : "";
+      return '<button type="button" class="actor' + (m.crown ? " is-leader" : "") + dim + '"' +
+        ' data-member="' + m.id + '" style="left:' + spot.x + '%;top:' + spot.y + '%;--delay:' + delay + 's"' +
+        ' aria-label="' + esc(m.name) + ' 상태 보기">' +
+        '<span class="actor-inner">' +
+        (m.crown ? '<span class="crown" aria-hidden="true">👑</span>' : "") +
+        '<img src="' + m.avatar + '" alt="' + esc(m.name) + '" loading="lazy">' +
+        '<span class="state-dot is-' + esc(st) + '" aria-hidden="true"></span>' +
+        '</span>' +
+        '<span class="tag">' + esc(m.name) + '</span>' +
+        '</button>';
+    }).join("");
+    actors.innerHTML = html;
+
+    // 기본 뷰: 방 카드 그리드
+    const bf = $("#basicFloor");
+    if (bf) {
+      bf.innerHTML = ROOMS.map(r => {
+        const list = MEMBERS.filter(m => m.room === r.id);
+        return '<button type="button" class="broom' + (ui.zone === r.id ? " is-active" : "") + '" data-zone="' + r.id + '">' +
+          '<div class="broom-head">' + r.ico + " " + esc(r.name) +
+          '<span class="num">' + list.length + '명</span></div>' +
+          '<div class="broom-members">' +
+          (list.length ? list.map(m =>
+            '<span class="broom-mem" data-member="' + m.id + '"><img src="' + m.avatar + '" alt="">' + esc(m.name) + (m.crown ? " 👑" : "") + '</span>'
+          ).join("") : '<span class="broom-empty">아직 비어 있어요</span>') +
+          '</div></button>';
+      }).join("");
+    }
+
+    const activeCount = MEMBERS.length;
+    $("#chipRooms").textContent = "🟢 " + ROOMS.length + "개 방 가동";
+    $("#chipMembers").textContent = "👥 ON " + activeCount + "명";
+    $("#mapWrap").classList.toggle("basic", ui.view === "basic");
+    $("#mapWrap").classList.toggle("clay", ui.view === "clay");
+    $("#mapWrap").classList.toggle("motion", ui.motion);
+    $$(".zone").forEach(z => z.classList.toggle("is-active", z.dataset.zone === ui.zone));
+    renderZoneDetail(S);
+  }
+
+  function renderZoneDetail(S) {
+    const box = $("#zoneDetail");
+    if (!ui.zone) { box.hidden = true; box.innerHTML = ""; return; }
+    const room = R[ui.zone];
+    const list = MEMBERS.filter(m => m.room === ui.zone);
+    box.hidden = false;
+    box.innerHTML =
+      '<div class="zd-head">' +
+        '<div><h3>' + room.ico + " " + esc(room.name) + '</h3><p>' + esc(room.desc) + '</p></div>' +
+        '<button class="btn btn-ghost btn-mini" data-act="open-room" data-room="' + room.id + '">회의실에서 열기 →</button>' +
+      '</div>' +
+      '<div class="zd-members">' + list.map(m => {
+        const st = S.members[m.id] || {};
+        return '<button type="button" class="zd-member" data-member="' + m.id + '">' +
+          '<img src="' + m.avatar + '" alt="">' +
+          '<span><span class="zm-name">' + esc(m.name) + (m.crown ? " 👑" : "") + '</span>' +
+          '<span class="zm-note">' + esc(STATE_LABEL[st.state] || "대기") + " · " + esc(st.note || "") + '</span></span>' +
+          '</button>';
+      }).join("") + '</div>';
+  }
+
+  /* ── 8. 렌더: 회의실 ──────────────────────────────────── */
+  function renderRooms(S) {
+    $("#roomList").innerHTML = ROOMS.map(r => {
+      const list = MEMBERS.filter(m => m.room === r.id);
+      const msgs = S.messages[r.id] || [];
+      const last = msgs[msgs.length - 1];
+      const sub = last ? (last.kind === "user" ? ownerName() : (M[last.author] ? M[last.author].name : "")) + " · " + relTime(last.ts) : "아직 대화 없음";
+      return '<button type="button" class="room-item' + (r.id === ui.room ? " is-active" : "") + '" data-room="' + r.id + '">' +
+        '<span class="room-ico">' + r.ico + '</span>' +
+        '<span class="room-meta"><span class="room-name">' + esc(r.name) + '</span>' +
+        '<span class="room-sub">' + esc(sub) + '</span></span>' +
+        '<span class="room-count">' + list.length + '</span></button>';
+    }).join("");
+  }
+
+  function renderChat(S) {
+    renderRooms(S);
+    const room = R[ui.room];
+    $("#chatRoomName").textContent = room.name;
+    $("#chatRoomDesc").textContent = room.desc;
+    const list = MEMBERS.filter(m => m.room === room.id);
+    $("#chatFaces").innerHTML = list.slice(0, 6).map(m =>
+      '<img src="' + m.avatar + '" alt="' + esc(m.name) + '" title="' + esc(m.name) + '">').join("");
+
+    const body = $("#chatBody");
+    const msgs = S.messages[room.id] || [];
+    let html = "";
+    if (!msgs.length) {
+      html = '<div class="chat-empty">아직 대화가 없어요.<br><b>@됴아</b> 처럼 비서를 불러 시작해 보세요.</div>';
+    }
+    html += msgs.map(m => {
+      if (m.kind === "system") {
+        return '<div class="msg is-system"><div class="msg-text">' + esc(m.text) + '</div></div>';
+      }
+      const isMe = m.kind === "user";
+      const mm = M[m.author];
+      const name = isMe ? ownerName() : (mm ? mm.name : (m.authorName || "AI"));
+      const ava = (isMe || !mm) ? "" : '<img class="msg-avatar" src="' + mm.avatar + '" alt="">';
+      return '<div class="msg' + (isMe ? " is-me" : "") + (m.kind === "ai" ? " is-ai" : "") + '">' + ava +
+        '<div class="msg-col"><div class="msg-top">' +
+        '<span class="msg-name">' + esc(name) + '</span>' +
+        (mm && mm.crown ? '<span class="msg-role">👑 대장</span>' : "") +
+        '<span class="msg-time">' + timeHM(m.ts) + '</span></div>' +
+        '<div class="msg-text">' + linkMentions(esc(m.text)) + '</div></div></div>';
+    }).join("");
+
+    if (ui.typing && ui.typing.room === room.id) {
+      const tm = M[ui.typing.memberId];
+      html += '<div class="msg is-ai is-typing"><img class="msg-avatar" src="' + tm.avatar + '" alt="">' +
+        '<div class="msg-col"><div class="msg-top"><span class="msg-name">' + esc(tm.name) + '</span>' +
+        '<span class="msg-time">입력 중</span></div>' +
+        '<div class="msg-text"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span> 답을 준비하고 있어요</div></div></div>';
+    }
+    body.innerHTML = html;
+    scrollChatBottom();
+  }
+
+  function linkMentions(text) {
+    let out = text;
+    MEMBERS.forEach(m => {
+      out = out.replace(new RegExp("@" + m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"),
+        '<span class="mention">@' + m.name + '</span>');
+    });
+    return out;
+  }
+
+  function scrollChatBottom() {
+    const body = $("#chatBody");
+    if (!body) return;
+    body.scrollTop = body.scrollHeight;
+  }
+
+  /* ── 9. 렌더: 작업실 ──────────────────────────────────── */
+  function renderWork(S) {
+    const cols = [
+      { id: "requested", name: "요청", ico: "📥" },
+      { id: "doing", name: "진행 중", ico: "⏳" },
+      { id: "done", name: "완료", ico: "✅" }
+    ];
+    $("#kanban").innerHTML = cols.map(c => {
+      const list = (S.tasks || []).filter(t => (t.status || "requested") === c.id);
+      const cards = list.length ? list.map(t => {
+        const m = M[t.owner];
+        const nextLabel = c.id === "requested" ? "시작" : c.id === "doing" ? "완료" : "되돌리기";
+        return '<div class="kcard" data-task="' + esc(t.id) + '">' +
+          '<div class="kcard-top">' + (m ? '<img src="' + m.avatar + '" alt="">' : "") +
+          '<span class="kcard-owner">' + esc(m ? m.name : "미지정") + '</span></div>' +
+          '<div class="kcard-title">' + esc(t.title) + '</div>' +
+          '<div class="kcard-time">' + relTime(t.ts) + '</div>' +
+          '<div class="kcard-actions">' +
+          '<button type="button" class="btn btn-mini" data-task-next="' + esc(t.id) + '">' + nextLabel + '</button>' +
+          '<button type="button" class="btn btn-mini kdel" data-task-del="' + esc(t.id) + '" aria-label="삭제">삭제</button>' +
+          '</div></div>';
+      }).join("") : '<div class="kempty">비어 있어요</div>';
+      return '<div class="kcol" data-status="' + c.id + '">' +
+        '<div class="kcol-head"><h3>' + c.ico + " " + c.name + ' <span class="num">' + list.length + '</span></h3></div>' +
+        cards + '</div>';
+    }).join("");
+  }
+
+  /* ── 10. 렌더: 비서현황 ──────────────────────────────── */
+  function renderStatus(S) {
+    $("#memberGrid").innerHTML = MEMBERS.map(m => {
+      const st = S.members[m.id] || { state: "idle", note: "" };
+      const lim = S.limits && S.limits[m.id];
+      const pct = lim ? Math.min(100, Math.round((lim.used || 0) / (lim.cap || 500) * 100)) : null;
+      return '<button type="button" class="mcard" data-member="' + m.id + '">' +
+        '<div class="mcard-top"><img class="mcard-ava" src="' + m.avatar + '" alt="">' +
+        '<div class="mcard-id"><div class="mcard-name">' + esc(m.name) + (m.crown ? " 👑" : "") + '</div>' +
+        '<div class="mcard-role">' + esc(m.role) + " · " + esc(R[m.room].name) + '</div></div>' +
+        '<span class="state s-' + esc(st.state) + '"><span class="dot"></span>' + (STATE_LABEL[st.state] || "대기") + '</span>' +
+        '</div>' +
+        '<div class="mcard-note">' + esc(st.note || "") + '</div>' +
+        '<div class="mcard-foot">' +
+        (pct === null
+          ? '<span class="mini-pct" style="color:#9A8270">자체 AI · 한도 없음</span>'
+          : '<span class="mini-bar"><span class="' + (pct > 85 ? "hi" : pct > 60 ? "" : "") + '" style="width:' + pct + '%"></span></span>' +
+            '<span class="mini-pct">' + pct + '%</span>') +
+        '</div></button>';
+    }).join("");
+    $("#statusUpdated").textContent = "방금 갱신";
+  }
+
+  /* ── 11. 렌더: AI한도 ────────────────────────────────── */
+  function renderLimits(S) {
+    const ais = MEMBERS.filter(m => m.provider);
+    $("#limitList").innerHTML = ais.map(m => {
+      const lim = (S.limits && S.limits[m.id]) || { used: 0, calls: 0, cap: 500 };
+      const pct = Math.min(100, Math.round((lim.used || 0) / (lim.cap || 500) * 100));
+      const cls = pct > 85 ? "hi" : pct > 60 ? "mid" : "";
+      const keyed = hasKey(m.provider);
+      return '<div class="lrow">' +
+        '<img src="' + m.avatar + '" alt="">' +
+        '<div><div class="lrow-name">' + esc(m.name) + (m.crown ? " 👑" : "") +
+        '<span class="state s-' + (keyed ? "working" : "away") + '" style="font-size:10.5px;padding:2px 7px">' +
+        '<span class="dot"></span>' + (keyed ? "키 연결됨" : "키 없음") + '</span></div>' +
+        '<div class="lrow-sub">' + esc(PROVIDERS[m.provider].label) + " · " + esc(modelFor(m)) + " · 호출 " + (lim.calls || 0) + "회</div></div>" +
+        '<div class="lbar"><span class="' + cls + '" style="width:' + pct + '%"></span></div>' +
+        '<div class="lmeta"><b>' + (lim.used || 0) + " / " + (lim.cap || 500) + '</b>' + pct + '% 사용</div>' +
+        '</div>';
+    }).join("") +
+      '<p class="map-foot" style="text-align:left;margin:2px 4px 0">※ 사용량은 이 브라우저에서 호출한 양을 어림한 값이에요. 제공자 콘솔의 실제 한도와는 다를 수 있습니다. 됴아·체리·엄마피클·지수피클은 각자의 Pickle에서 움직여 여기서 세지 않아요.</p>';
+
+    const tokens = Object.keys(S.tokens || {});
+    const list = $("#tokenList");
+    if (!tokens.length) {
+      list.innerHTML = '<li class="token-empty">발급된 토큰이 없어요. AI가 이 비서실을 읽고 쓰려면 토큰을 하나 만들어 주세요.</li>';
+    } else {
+      list.innerHTML = tokens.sort((a, b) => (S.tokens[b].ts || 0) - (S.tokens[a].ts || 0)).map(tk => {
+        const t = S.tokens[tk] || {};
+        const url = "ai.html?token=" + encodeURIComponent(tk);
+        return '<li class="token-item"><span class="token-label">' + esc(t.label || "이름 없음") + '</span>' +
+          '<code>' + esc(tk.slice(0, 12)) + '…</code>' +
+          '<a class="btn btn-mini" href="' + url + '" target="_blank" rel="noopener">열기 ↗</a>' +
+          '<button class="btn btn-mini" data-copy="' + esc(tk) + '">복사</button>' +
+          '<button class="btn btn-mini kdel" data-token-del="' + esc(tk) + '">삭제</button>' +
+          '<span class="token-date">' + relTime(t.ts) + '</span></li>';
+      }).join("");
+    }
+  }
+
+  /* ── 12. 렌더: 메모 ──────────────────────────────────── */
+  function renderMemos(S) {
+    const list = (S.memos || []).slice().sort((a, b) => {
+      if (!!b.pin !== !!a.pin) return b.pin ? 1 : -1;
+      return (b.ts || 0) - (a.ts || 0);
+    });
+    $("#memoCount").textContent = list.length + "개";
+    $("#memoList").innerHTML = list.length ? list.map(n =>
+      '<div class="memo' + (n.pin ? " is-pinned" : "") + '">' +
+      '<div class="memo-text">' + (n.pin ? "📌 " : "") + esc(n.text) + '</div>' +
+      '<div class="memo-foot"><span>' + relTime(n.ts) + '</span>' +
+      '<button class="memo-del" data-memo-del="' + esc(n.id) + '">삭제</button></div></div>'
+    ).join("") : '<div class="kempty">아직 메모가 없어요.</div>';
+  }
+
+  /* ── 13. 전체 렌더 ───────────────────────────────────── */
+  function renderAll(S) {
+    renderHeader();
+    renderMap(S);
+    renderChat(S);
+    renderWork(S);
+    renderStatus(S);
+    renderLimits(S);
+    renderMemos(S);
+    updateComposerHint();
+    updateKanbanOwnerSelect();
+  }
+
+  function updateKanbanOwnerSelect() {
+    const sel = $("#taskOwner");
+    if (!sel || sel.dataset.filled === "1") return;
+    sel.innerHTML = MEMBERS.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join("");
+    sel.dataset.filled = "1";
+  }
+
+  function updateComposerHint() {
+    const missing = MEMBERS.filter(m => m.provider && !hasKey(m.provider));
+    const el = $("#composerHint");
+    if (!el) return;
+    if (!missing.length) {
+      el.textContent = "✨ @제미나이 · @GPT1 · @GPT2 · @클로드 연결됨 — 부르면 바로 답해요.";
+    } else {
+      el.textContent = "@" + missing.map(m => m.name).join(" · @") + " 은(는) ⚙️ 설정에서 API 키를 넣으면 답해요.";
+    }
+  }
+
+  /* ── 14. 읽음 표시 ───────────────────────────────────── */
+  function readKey(room) { return "jaei_read_" + room; }
+  function markRoomRead(room) {
+    try { localStorage.setItem(readKey(room), String(Date.now())); } catch (e) {}
+    const badge = $("#meetingBadge");
+    if (badge) badge.hidden = unreadCount() === 0;
+  }
+  function unreadCount() {
+    const S = Store.state();
+    let n = 0;
+    ROOMS.forEach(r => {
+      if (r.id === ui.room && ui.tab === "meeting") return;
+      const since = Number(localStorage.getItem(readKey(r.id)) || 0);
+      n += (S.messages[r.id] || []).filter(m => m.ts > since && m.kind !== "user").length;
+    });
+    return n;
+  }
+
+  /* ── 15. 메시지 보내기 & 멘션 ────────────────────────── */
+  function findMentions(text) {
+    const found = [];
+    MEMBERS.forEach(m => {
+      const re = new RegExp("@" + m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[\\s,.!?~)])");
+      if (re.test(text) && !found.includes(m)) found.push(m);
+    });
+    return found;
+  }
+
+  function sendMessage() {
+    const input = $("#msgInput");
+    const text = input.value.trim();
+    if (!text) return;
+    const room = ui.room;
+    Store.push("messages/" + room, { author: "me", kind: "user", text: text, ts: Date.now() });
+    input.value = "";
+    input.style.height = "auto";
+    markRoomRead(room);
+    hideMentionPop();
+    const mentioned = findMentions(text);
+    const aiMembers = mentioned.filter(m => m.provider);
+    if (aiMembers.length) queueAICalls(room, text, aiMembers);
+    else if (mentioned.length) {
+      // 사람 비서는 각자의 Pickle이 답합니다 — 안내만 남깁니다.
+      setTimeout(() => renderChat(Store.state()), 60);
+    }
+    scrollChatBottom();
+  }
+
+  function systemMsg(room, text) {
+    Store.push("messages/" + room, { author: "system", kind: "system", text: text, ts: Date.now() });
+  }
+
+  async function queueAICalls(room, text, list) {
+    for (const member of list) {
+      if (!hasKey(member.provider)) {
+        systemMsg(room, "⚙️ @" + member.name + " 을(를) 부르려면 설정에서 " + PROVIDERS[member.provider].label + " API 키를 넣어 주세요.");
+        continue;
+      }
+      ui.typing = { room: room, memberId: member.id };
+      renderChat(Store.state());
+      const started = Date.now();
+      try {
+        const reply = await callAI(member, Store.state(), room, text);
+        ui.typing = null;
+        Store.push("messages/" + room, {
+          author: member.id, kind: "ai", text: reply, ts: Date.now(), ms: Date.now() - started
+        });
+        bumpLimit(member.id, Math.round(reply.length / 2.2) + 40);
+      } catch (err) {
+        ui.typing = null;
+        const msg = String(err && err.message || err);
+        systemMsg(room, "⚠️ " + member.name + " 응답 실패: " + msg + "\n(키와 모델 이름을 확인해 주세요. 브라우저에서 직접 호출이 막힌 제공자라면 서버 프록시가 필요할 수 있어요.)");
+      }
+    }
+    ui.typing = null;
+    renderChat(Store.state());
+  }
+
+  /* ── 16. 멘션 자동완성 ───────────────────────────────── */
+  function showMentionPop(query) {
+    const pop = $("#mentionPop");
+    const q = (query || "").toLowerCase();
+    const list = MEMBERS.filter(m => !q || m.name.toLowerCase().indexOf(q) === 0 || m.name.toLowerCase().indexOf(q) > -1);
+    if (!list.length) { hideMentionPop(); return; }
+    ui.mentionList = list;
+    ui.mentionIdx = 0;
+    pop.innerHTML = list.map((m, i) =>
+      '<button type="button" class="mention-opt' + (i === 0 ? " is-sel" : "") + '" data-mention="' + m.id + '">' +
+      '<img src="' + m.avatar + '" alt=""><span class="mo-name">@' + esc(m.name) + '</span>' +
+      '<span class="mo-role">' + esc(m.role) + '</span></button>'
+    ).join("");
+    pop.hidden = false;
+  }
+  function hideMentionPop() {
+    const pop = $("#mentionPop");
+    if (pop) pop.hidden = true;
+    ui.mentionList = [];
+  }
+  function insertMention(member) {
+    const input = $("#msgInput");
+    const v = input.value;
+    const caret = input.selectionStart;
+    const before = v.slice(0, caret);
+    const at = before.lastIndexOf("@");
+    const head = at >= 0 ? v.slice(0, at) : v;
+    const tail = v.slice(caret);
+    input.value = head + "@" + member.name + " " + tail;
+    const pos = (head + "@" + member.name + " ").length;
+    input.focus();
+    input.setSelectionRange(pos, pos);
+    hideMentionPop();
+    autosize(input);
+  }
+
+  function autosize(el) {
+    el.style.height = "auto";
+    el.style.height = Math.min(132, el.scrollHeight) + "px";
+  }
+
+  /* ── 17. 비서 상세 ───────────────────────────────────── */
+  function openMember(id) {
+    const m = M[id];
+    if (!m) return;
+    const S = Store.state();
+    const st = S.members[id] || {};
+    ui.member = id;
+    $("#memberName").textContent = m.name + (m.crown ? " 👑" : "");
+    const lim = S.limits && S.limits[id];
+    const recent = [];
+    ROOMS.forEach(r => (S.messages[r.id] || []).forEach(x => { if (x.author === id) recent.push(x); }));
+    recent.sort((a, b) => b.ts - a.ts);
+    $("#memberBody").innerHTML =
+      '<div class="mhead"><img src="' + m.avatar + '" alt="">' +
+      '<div><div class="mname">' + esc(m.name) + (m.crown ? ' <span style="font-size:15px">👑</span>' : "") + '</div>' +
+      '<div class="mrole">' + esc(m.role) + " · " + esc(R[m.room].name) + '</div>' +
+      '<div style="margin-top:6px"><span class="state s-' + esc(st.state) + '"><span class="dot"></span>' + (STATE_LABEL[st.state] || "대기") + '</span></div></div></div>' +
+      '<div class="mstat-grid">' +
+      '<div class="mstat"><span>소속</span><b>' + esc(R[m.room].ico + " " + R[m.room].name) + '</b></div>' +
+      '<div class="mstat"><span>최근 활동</span><b>' + relTime(st.ts) + '</b></div>' +
+      '<div class="mstat"><span>' + (m.provider ? "AI 한도" : "역할") + '</span><b>' +
+      (m.provider ? (lim ? (lim.used || 0) + " / " + (lim.cap || 500) : "-") : "자체 AI") + '</b></div>' +
+      '<div class="mstat"><span>모델</span><b style="font-size:12px">' + esc(m.provider ? modelFor(m) : "—") + '</b></div>' +
+      '</div>' +
+      '<div class="mnote">' + esc(st.note || "") + '</div>' +
+      '<div class="mrecent"><h4>최근 대화</h4>' +
+      (recent.length ? recent.slice(0, 3).map(x => '<div class="mrecent-item"><b>' + esc(R[roomOfMessage(x)] || "") + '</b>' + esc(x.text) + '</div>').join("")
+        : '<div class="mrecent-empty">아직 대화가 없어요.</div>') +
+      '</div>';
+    $("#memberModal").hidden = false;
+  }
+  function roomOfMessage(target) {
+    const S = Store.state();
+    for (const r of ROOMS) if ((S.messages[r.id] || []).some(x => x.id === target.id)) return r.name;
+    return "";
+  }
+
+  /* ── 18. 설정 모달 ───────────────────────────────────── */
+  function openSettings() {
+    const ks = getKeyStore();
+    $("#keyGemini").value = ks.gemini || "";
+    $("#keyOpenAI").value = ks.openai || "";
+    $("#keyAnthropic").value = ks.anthropic || "";
+    $("#modelGemini").value = (ks.models && ks.models.gemini) || (CFG.models || {}).gemini || "";
+    $("#modelOpenAI").value = (ks.models && ks.models.openai) || (CFG.models || {}).openai || "";
+    $("#modelAnthropic").value = (ks.models && ks.models.anthropic) || (CFG.models || {}).anthropic || "";
+    $("#ownerName").value = ownerName();
+    const live = Store.mode() === "live";
+    $("#connState").textContent = live ? "Firebase 연결됨" : "로컬 데모";
+    $("#connHelp").textContent = live
+      ? "여러 기기·브라우저가 같은 방을 실시간으로 봅니다."
+      : "config.js의 firebase 값을 채우면 여러 기기가 실시간으로 이어집니다. 지금은 이 브라우저에만 저장돼요.";
+    $("#settingsModal").hidden = false;
+  }
+  function saveSettings() {
+    const models = {
+      gemini: $("#modelGemini").value.trim(),
+      openai: $("#modelOpenAI").value.trim(),
+      anthropic: $("#modelAnthropic").value.trim()
+    };
+    saveKeyStore({
+      gemini: $("#keyGemini").value.trim(),
+      openai: $("#keyOpenAI").value.trim(),
+      anthropic: $("#keyAnthropic").value.trim(),
+      models: models
+    });
+    const name = $("#ownerName").value.trim();
+    if (name) { try { localStorage.setItem(OWNER_KEY, name); } catch (e) {} }
+    $("#settingsModal").hidden = true;
+    renderAll(Store.state());
+    toast("설정을 저장했어요 (이 브라우저에만)");
+  }
+
+  /* ── 19. 이벤트 연결 ─────────────────────────────────── */
+  function bind() {
+    // 탭
+    $("#tabs").addEventListener("click", e => {
+      const b = e.target.closest(".tab");
+      if (b) setTab(b.dataset.tab);
+    });
+
+    // 맵: 스타일 / 움직임
+    $$(".seg-btn").forEach(b => b.addEventListener("click", () => {
+      ui.view = b.dataset.view;
+      $$(".seg-btn").forEach(x => x.classList.toggle("is-active", x.dataset.view === ui.view));
+      renderMap(Store.state());
+    }));
+    $("#motionBtn").addEventListener("click", () => {
+      ui.motion = !ui.motion;
+      $("#motionBtn").setAttribute("aria-pressed", ui.motion ? "true" : "false");
+      $("#motionBtn").innerHTML = "✨ 움직임 <b>" + (ui.motion ? "ON" : "OFF") + "</b>";
+      $("#mapWrap").classList.toggle("motion", ui.motion);
+    });
+
+    // 오피스 맵 클릭 (구역 / 캐릭터 / 상세 버튼)
+    $("#mapWrap").addEventListener("click", e => {
+      const mem = e.target.closest(".broom-mem");
+      if (mem) { openMember(mem.dataset.member); return; }
+      const zone = e.target.closest(".zone, .broom");
+      if (zone) {
+        ui.zone = ui.zone === zone.dataset.zone ? null : zone.dataset.zone;
+        renderMap(Store.state());
+        if (ui.zone) toast(R[ui.zone].name + " 비서만 표시했어요");
+        return;
+      }
+      const actor = e.target.closest(".actor");
+      if (actor) openMember(actor.dataset.member);
+    });
+    $("#zoneDetail").addEventListener("click", e => {
+      const m = e.target.closest("[data-member]");
+      if (m) return openMember(m.dataset.member);
+      const open = e.target.closest('[data-act="open-room"]');
+      if (open) {
+        ui.room = open.dataset.room;
+        ui.zone = null;
+        renderMap(Store.state());
+        setTab("meeting");
+        renderChat(Store.state());
+      }
+    });
+
+    // 비서현황 / 상세 모달
+    $("#memberGrid").addEventListener("click", e => {
+      const c = e.target.closest("[data-member]");
+      if (c) openMember(c.dataset.member);
+    });
+    document.addEventListener("click", e => {
+      const cl = e.target.closest("[data-close]");
+      if (cl) {
+        const which = cl.dataset.close;
+        if (which === "settings") $("#settingsModal").hidden = true;
+        if (which === "member") $("#memberModal").hidden = true;
+      }
+    });
+    $("#memberCall").addEventListener("click", () => {
+      const m = M[ui.member];
+      if (!m) return;
+      $("#memberModal").hidden = true;
+      setTab("meeting");
+      ui.room = m.room === "cmd" ? "meeting" : ui.room;
+      renderChat(Store.state());
+      const input = $("#msgInput");
+      input.value = "@" + m.name + " ";
+      input.focus();
+      autosize(input);
+      insertMention(m);
+    });
+
+    // 회의실
+    $("#roomList").addEventListener("click", e => {
+      const b = e.target.closest("[data-room]");
+      if (!b) return;
+      ui.room = b.dataset.room;
+      markRoomRead(ui.room);
+      renderChat(Store.state());
+      renderHeader();
+    });
+    $("#mentionBar").addEventListener("click", e => {
+      const b = e.target.closest("[data-mention]");
+      if (b) { insertMention(M[b.dataset.mention]); $("#msgInput").focus(); }
+    });
+    $("#mentionPop").addEventListener("click", e => {
+      const b = e.target.closest("[data-mention]");
+      if (b) { insertMention(M[b.dataset.mention]); $("#msgInput").focus(); }
+    });
+    const input = $("#msgInput");
+    input.addEventListener("input", () => {
+      autosize(input);
+      const caret = input.selectionStart;
+      const before = input.value.slice(0, caret);
+      const at = before.lastIndexOf("@");
+      const seg = at >= 0 ? before.slice(at + 1) : "";
+      if (at >= 0 && !/\s{2,}/.test(seg) && seg.length <= 8 && !seg.includes("\n")) showMentionPop(seg);
+      else hideMentionPop();
+    });
+    input.addEventListener("keydown", e => {
+      const pop = $("#mentionPop");
+      if (!pop.hidden && ui.mentionList.length) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          ui.mentionIdx = (ui.mentionIdx + 1) % ui.mentionList.length;
+          $$(".mention-opt", pop).forEach((o, i) => o.classList.toggle("is-sel", i === ui.mentionIdx));
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          ui.mentionIdx = (ui.mentionIdx - 1 + ui.mentionList.length) % ui.mentionList.length;
+          $$(".mention-opt", pop).forEach((o, i) => o.classList.toggle("is-sel", i === ui.mentionIdx));
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          insertMention(ui.mentionList[ui.mentionIdx]);
+          return;
+        }
+        if (e.key === "Escape") { hideMentionPop(); return; }
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+    $("#composer").addEventListener("submit", e => { e.preventDefault(); sendMessage(); });
+
+    // 작업실
+    $("#taskFormToggle").addEventListener("click", () => {
+      const f = $("#taskForm");
+      f.hidden = !f.hidden;
+      if (!f.hidden) $("#taskTitle").focus();
+    });
+    $("#taskForm").addEventListener("submit", e => {
+      e.preventDefault();
+      const title = $("#taskTitle").value.trim();
+      if (!title) return;
+      Store.push("tasks", { title: title, owner: $("#taskOwner").value, status: "requested", ts: Date.now() });
+      $("#taskTitle").value = "";
+      $("#taskForm").hidden = true;
+      toast("작업을 추가했어요");
+    });
+    $("#kanban").addEventListener("click", e => {
+      const del = e.target.closest("[data-task-del]");
+      if (del) { Store.remove("tasks/" + del.dataset.taskDel); return; }
+      const next = e.target.closest("[data-task-next]");
+      if (!next) return;
+      const id = next.dataset.taskNext;
+      const S = Store.state();
+      const t = (S.tasks || []).find(x => x.id === id);
+      if (!t) return;
+      const order = ["requested", "doing", "done"];
+      const idx = order.indexOf(t.status || "requested");
+      Store.update("tasks/" + id, { status: order[(idx + 1) % 3] });
+    });
+
+    // 메모
+    $("#memoForm").addEventListener("submit", e => {
+      e.preventDefault();
+      const v = $("#memoInput").value.trim();
+      if (!v) return;
+      Store.push("memos", { text: v, pin: $("#memoPin").checked, ts: Date.now() });
+      $("#memoInput").value = "";
+      $("#memoPin").checked = false;
+      toast("메모를 저장했어요");
+    });
+    $("#memoList").addEventListener("click", e => {
+      const d = e.target.closest("[data-memo-del]");
+      if (d) Store.remove("memos/" + d.dataset.memoDel);
+    });
+
+    // AI 포털 토큰
+    $("#tokenMake").addEventListener("click", () => {
+      const label = $("#tokenLabel").value.trim() || "AI 토큰";
+      const tk = "ai_" + (Date.now().toString(36) + rand(10) + rand(6));
+      const patch = {};
+      patch[tk] = { label: label, ts: Date.now() };
+      const S = Store.state();
+      Store.set("tokens", Object.assign({}, S.tokens || {}, patch));
+      $("#tokenLabel").value = "";
+      toast("AI 토큰을 발급했어요");
+    });
+    $("#tokenList").addEventListener("click", e => {
+      const del = e.target.closest("[data-token-del]");
+      if (del) { Store.remove("tokens/" + del.dataset.tokenDel); return; }
+      const cp = e.target.closest("[data-copy]");
+      if (cp) {
+        const text = location.origin + location.pathname.replace(/[^/]*$/, "") + "ai.html?token=" + cp.dataset.copy;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => toast("포털 주소를 복사했어요"),
+            () => toast("복사가 막혔어요 — 열기 버튼을 눌러 주세요"));
+        } else toast("복사가 막혔어요 — 열기 버튼을 눌러 주세요");
+      }
+    });
+    $("#portalOpen").addEventListener("click", e => {
+      const S = Store.state();
+      const first = Object.keys(S.tokens || {})[0];
+      if (!first) return;
+      e.currentTarget.href = "ai.html?token=" + encodeURIComponent(first);
+    });
+
+    // 설정
+    $("#btnSettings").addEventListener("click", openSettings);
+    $("#btnSaveSettings").addEventListener("click", saveSettings);
+    $("#btnClearKeys").addEventListener("click", () => {
+      saveKeyStore({ gemini: "", openai: "", anthropic: "", models: {} });
+      $("#keyGemini").value = ""; $("#keyOpenAI").value = ""; $("#keyAnthropic").value = "";
+      renderAll(Store.state());
+      toast("저장된 키를 지웠어요");
+    });
+    $$("[data-toggle-key]").forEach(b => b.addEventListener("click", () => {
+      const el = $("#" + b.dataset.toggleKey);
+      const show = el.type === "password";
+      el.type = show ? "text" : "password";
+      b.textContent = show ? "숨기기" : "보기";
+    }));
+
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") {
+        $$(".modal").forEach(m => { m.hidden = true; });
+        hideMentionPop();
+      }
+    });
+
+    // 멘션 칩 / 자동완성 채우기
+    $("#mentionBar").innerHTML = MEMBERS.map(m =>
+      '<button type="button" class="mention-chip" data-mention="' + m.id + '">' +
+      '<img src="' + m.avatar + '" alt="">@' + esc(m.name) + '</button>').join("");
+  }
+
+  /* ── 20. 시작 ────────────────────────────────────────── */
+  async function boot() {
+    bind();
+    Store.onChange(S => { renderAll(S); });
+    try {
+      const mode = await Store.init();
+      if (mode === "demo") {
+        console.info("[재이 비서실] 로컬 데모 모드로 실행 중입니다. config.js에 Firebase 값을 넣으면 실시간 동기화됩니다.");
+      }
+      renderAll(Store.state());
+    } catch (err) {
+      console.error(err);
+      toast("저장소를 열지 못했어요: " + String(err && err.message || err));
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
