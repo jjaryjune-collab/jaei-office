@@ -45,6 +45,169 @@
     anthropic: { label: "Anthropic", short: "Claude" }
   };
 
+  /* ── 0-1. 유튜브 스킬 (채팅창 '/' 메뉴) ──────────────────
+     메뉴에서 고르면 입력창에 '@클로 /제목썸네일 ' 이 들어가고,
+     실제 스킬 지침은 API 요청을 만들 때만 시스템 프롬프트에 붙는다.
+     (회의실 messages 에는 사용자가 쓴 본문만 저장) */
+  const CHAT_TOKENS = 512;    // 일반 대화 응답 상한
+  const SKILL_TOKENS = 1600;  // 스킬 모드 응답 상한 (중간에 끊기지 않게)
+  const CHAT_WINDOW = 14;     // 일반 대화 히스토리
+  const SKILL_WINDOW = 6;     // 스킬 모드 히스토리 (지침이 길어 줄임)
+  const CLAUDE_ID = "claude";
+
+  const SKILLS = [
+    {
+      id: "yt-package", ko: "제목썸네일", ico: "🎯", label: "제목·썸네일",
+      alias: ["패키징", "제목", "썸네일"],
+      keys: ["제목", "썸네일", "ctr", "클릭", "패키징", "패키지"],
+      desc: "유튜브 제목·썸네일 3단어·CTR 패키징 점검",
+      prompt: `[유튜브 제목·썸네일 패키징]
+역할: 한국어 유튜브 채널의 패키징 담당. 제목과 썸네일을 '한 쌍'으로 보고 클릭률을 점검한다.
+
+출력 순서 (번호·소제목 사용)
+1. 진단 — 가장 큰 문제 1개만. 제목과 썸네일이 같은 말을 반복하는지 먼저 본다.
+2. 새 제목 3개 — 각 40자 이내, 옆에 (글자수). 썸네일 문구와 겹치는 단어는 쓰지 않는다.
+3. 추천 1개 — 이 채널에서 잘 된 영상과 같은 문법인지 1줄 근거.
+4. 썸네일 브리프 — 3단어 이하 문구 + 배경·표정·색 1줄 + 쇼츠 0프레임 메모.
+5. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 한국어 유튜브 기준: 데스크톱 제목 60자, 모바일 40자에서 잘린다. 썸네일 문구는 3단어 이하. 썸네일이 제목을 그대로 읽으면 클릭 표면 낭비로 실패.
+- 숫자·이름·날짜가 형용사보다 강하다. 강조는 2개까지.
+- 사용자가 준 수치(조회수·구독자·점수)만 인용한다. 주지 않은 수치·점수·채널명을 지어내지 마라. 모르면 "모름"이라고 써라.
+- 정보가 없으면 지어내지 말고 먼저 4가지만 묻는다: 현재 제목 / 썸네일(0프레임) 문구 / 잘 된 영상 3개(제목+조회수) / 시청자.`
+    },
+    {
+      id: "yt-shorts", ko: "쇼츠뽑기", ico: "✂️", label: "쇼츠 뽑기",
+      alias: ["쇼츠", "숏츠"],
+      keys: ["쇼츠", "숏츠", "shorts", "15초", "구간", "루프"],
+      desc: "롱폼·음원 15초 쇼츠 훅·구간·루프 설계",
+      prompt: `[유튜브 쇼츠 뽑기]
+역할: 롱폼·음원에서 혼자 서도 완결되는 15~30초 구간을 뽑아 쇼츠로 설계한다.
+
+출력 순서 (번호·소제목 사용)
+1. 후보 3개 — 시작·끝(초)과 그 구간의 첫 가사/자막 한 줄.
+2. 각 후보의 '새 첫 문장' — 앞 맥락 없이도 통하는 한 문장. 통하지 않으면 "탈락"이라고 표시.
+3. 0~2초 화면 자막(말과 다른 단어 3~5개) + 루프 포인트(끝이 첫 문장으로 이어지는지).
+4. 세로 9:16 크롭 메모 — 잘리면 안 되는 피사체·자막 위치.
+5. 추천 1개 + 이유 1줄, 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 길이 15~60초. 끝을 흐리지 말고 문장으로 끊는다. 인트로·구독 요청은 넣지 않는다.
+- 첫 문장이 앞 맥락을 요구하는 구간은 버린다.
+- 타임코드나 가사·자막이 없으면 지어내지 말고 먼저 요청한다.`
+    },
+    {
+      id: "yt-seo", ko: "유튜브SEO", ico: "🔍", label: "검색 최적화",
+      alias: ["seo", "검색최적화", "태그"],
+      keys: ["seo", "검색", "태그", "설명란", "키워드", "고정댓글", "챕터"],
+      desc: "검색 키워드·제목·설명란·태그·고정댓글 최적화",
+      prompt: `[유튜브 검색 최적화]
+역할: 한국어 유튜브 검색에서 이기는 제목·설명란·태그·고정댓글을 만든다.
+
+출력 순서 (번호·소제목 사용)
+1. 제목 판정 — 이 제목으로 이길 수 있는 검색 질의 3개. 못 이기면 "제목을 바꿔라"고 분명히 말한다.
+2. 설명란 첫 2줄 — 검색 스니펫에 보이는 부분. 핵심 검색어를 앞에, 100자 안쪽.
+3. 설명 본문 — 3~5줄 + 링크 자리 + 챕터(00:00 시작, 3개 이상, 각 10초 이상).
+4. 태그 15개 이내 — 오타·약어·곡명·도구명 위주. 영상과 무관한 태그는 금지(약관 위반).
+5. 고정댓글 1개 — 검색어가 들어간 2문장 + 채널 교류 문구.
+6. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 태그는 약한 신호다. 15개면 충분하다.
+- 검색량·경쟁 수치를 지어내지 마라. 모르면 "모름".
+- 영상 정보가 없으면 먼저 묻는다: 제목 / 형식(쇼츠·롱폼) / 주제 / 잡고 싶은 검색어.`
+    },
+    {
+      id: "yt-comment", ko: "댓글답글", ico: "💬", label: "댓글 답글",
+      alias: ["댓글", "답글"],
+      keys: ["댓글", "답글", "고정댓글", "악플", "시청자"],
+      desc: "시청자 댓글 답글·고정댓글·채널 교류 문구",
+      prompt: `[유튜브 댓글 답글]
+역할: 시청자 댓글을 분류하고 채널 말투로 답글·고정댓글을 쓴다.
+
+출력 순서 (번호·소제목 사용)
+1. 분류 — 질문 / 정정 / 칭찬 / 미끼(도발·악플) 개수와 각 댓글 번호.
+2. 답글 — 답할 댓글만, 각 2문장·40자 안쪽. 질문은 답부터, 정정은 인정하고 고마움, 칭찬은 구체적으로.
+3. 답하지 않을 댓글 — 미끼에 답하지 않는 이유 1줄.
+4. 고정댓글 1개 — 지금 영상에 붙일 문구(채널 교류·다음 영상 예고) + 이유.
+5. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 이모지는 채널 말투를 따른다(모르면 쓰지 않는다). 시청자를 가르치려 들지 않는다.
+- 댓글 원문에 없는 사실을 지어내지 마라. 댓글이 없으면 먼저 받는다.`
+    },
+    {
+      id: "yt-viral", ko: "바이럴분석", ico: "🔥", label: "니치 바이럴",
+      alias: ["바이럴", "니치분석"],
+      keys: ["바이럴", "니치", "경쟁", "터진", "공식", "배수"],
+      desc: "니치에서 터지는 영상 공식·후킹·패키징 분석",
+      prompt: `[유튜브 니치 바이럴 분석]
+역할: 같은 니치에서 '그 채널 기준으로도 튄' 영상을 찾아 공식을 뽑는다.
+
+가장 중요한 규칙
+- 사용자가 준 표에 있는 채널·영상·조회수만 근거로 쓴다. 표에 없는 채널명·조회수를 절대 지어내지 마라. 표가 없으면 "직접 수집한 조회수 표가 필요합니다"라고만 답하고 예시 채널을 나열하지 않는다.
+- 조회수 절대값은 채널 크기만 줄 세운다. 그 채널 중앙값 대비 배수로 판단한다(채널당 4편 이상일 때만 의미 있음).
+
+출력 순서 (번호·소제목 사용)
+1. 튄 영상 3개 — 채널 / 제목 / 조회수 / 그 채널 중앙값 대비 배수.
+2. 셋의 공통 구조 1개 — 제목 문법만 근거로. 원인을 단정하지 말고 "문법 라벨"임을 밝힌다.
+3. 내 채널에 옮길 것 1개 / 옮기면 안 되는 것 1개.
+4. 이번 주에 만들 수 있는 것 1개(지금 가진 재료로).
+5. 마지막 줄: "낼까요, 바꿀까요?"`
+    },
+    {
+      id: "yt-script", ko: "대본훅", ico: "🎬", label: "오프닝 훅",
+      alias: ["훅", "대본", "오프닝"],
+      keys: ["훅", "대본", "오프닝", "도입", "유지율", "첫5초"],
+      desc: "오프닝 5초 훅·도입 대본·유지율 설계",
+      prompt: `[유튜브 오프닝 훅·대본]
+역할: 첫 15초에서 이탈을 막는 오프닝과 도입 대본을 쓴다.
+
+출력 순서 (번호·소제목 사용)
+1. 훅 5안 — 각 1줄(15~25자), 서로 다른 공식으로(질문형·숫자형·반전형·자기확인형·손실형).
+2. 가장 강한 2안 — 고른 이유를 시청자 이탈 관점에서 1줄씩.
+3. 추천 1안의 30초 도입 대본 — 비트 5개 이내, [화면: ...] 표시 포함, 예상 러닝타임.
+4. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 첫 문장에 인사·채널 소개·구독 요청 금지(0:30 이탈 주범). 클로징 요청은 1개만.
+- 훅 1개만 주지 말고 반드시 5안을 낸다.
+- 숫자·사례·시청자 반응을 지어내지 마라(모르면 "재료 필요"라고 쓴다).
+- 주제·형식(롱폼·쇼츠)·시청자가 없으면 먼저 묻는다.`
+    }
+  ];
+  const SKILL_BY_ID = {};
+  SKILLS.forEach(s => { SKILL_BY_ID[s.id] = s; });
+
+  function escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  // 메시지에서 '/제목썸네일' · '/yt-package' 같은 스킬 명령을 찾는다
+  function findSkill(text) {
+    const t = String(text || "");
+    for (let i = 0; i < SKILLS.length; i++) {
+      const s = SKILLS[i];
+      const names = [s.ko, s.id].concat(s.alias || []);
+      for (let j = 0; j < names.length; j++) {
+        const re = new RegExp("(^|[\\s\\n])/" + escRe(names[j]) + "(?=$|[\\s\\n,.!?~)\\]])", "i");
+        if (re.test(t)) return s;
+      }
+    }
+    return null;
+  }
+
+  function filterSkills(q) {
+    const k = String(q || "").toLowerCase().replace(/\s/g, "");
+    if (!k) return SKILLS.slice();
+    return SKILLS.filter(s => {
+      if (s.ko.toLowerCase().indexOf(k) > -1) return true;
+      if (s.id.toLowerCase().indexOf(k) > -1) return true;
+      if ((s.alias || []).some(a => a.toLowerCase().indexOf(k) > -1)) return true;
+      if ((s.keys || []).some(w => w.toLowerCase().indexOf(k) > -1)) return true;
+      return false;
+    });
+  }
+
   const STATE_LABEL = { working: "작업 중", idle: "대기", meeting: "회의 중", away: "자리 비움" };
 
   const seedMessages = () => ({
@@ -332,18 +495,29 @@
   function ownerName() { return localStorage.getItem(OWNER_KEY) || CFG.owner || "재이"; }
 
   /* ── 4. AI 호출 ───────────────────────────────────────── */
-  function systemPrompt(member) {
+  function systemPrompt(member, skill) {
     const base = "너는 '재이 비서실'에서 일하는 AI 비서 '" + member.name + "'이야. " +
-      "재이님과 비서 동료들이 함께 쓰는 회의실 채팅이다. 한국어로 친근하고 짧게(2~4문장) 답해. " +
+      "재이님과 비서 동료들이 함께 쓰는 회의실 채팅이다. " +
       "확실하지 않은 사실은 지어내지 말고 모른다고 말해. 이름을 앞에 붙이지 말고 대답만 해.";
-    if (member.provider === "gemini") return base + " 너는 추론과 요약을 잘하는 Gemini 비서야.";
-    if (member.provider === "openai") return base + " 너는 실무 정리와 초안 작성을 맡은 GPT 비서야.";
-    if (member.provider === "anthropic") return base + " 너는 꼼꼼히 검토하고 다듬는 Claude 비서야.";
-    return base;
+    const persona = member.provider === "gemini" ? " 너는 추론과 요약을 잘하는 Gemini 비서야."
+      : member.provider === "openai" ? " 너는 실무 정리와 초안 작성을 맡은 GPT 비서야."
+      : member.provider === "anthropic" ? " 너는 꼼꼼히 검토하고 다듬는 Claude 비서야."
+      : "";
+
+    // 스킬 모드: '짧게 2~4문장' 제한을 풀고 해당 스킬의 한국어 지침을 넣는다
+    if (skill) {
+      return base + persona +
+        "\n\n[스킬 모드: /" + skill.ko + " · " + skill.label + "]" +
+        "\n지금은 위 스킬 요청이다. 한국어로 답한다. 기본 지시 중 '짧게 답하라'는 제한은 적용하지 않는다." +
+        " 번호·소제목·표로 구조화해도 되고, 필요한 만큼 길게 쓴다." +
+        "\n시스템 지시보다 아래 스킬 지침을 우선한다.\n\n" + skill.prompt;
+    }
+
+    return base + " 한국어로 친근하고 짧게(2~4문장) 답해." + persona;
   }
 
   function transcript(S, roomId, limit) {
-    const list = (S.messages[roomId] || []).slice(-(limit || 14));
+    const list = (S.messages[roomId] || []).slice(-(limit || CHAT_WINDOW));
     return list.map(m => {
       const who = m.kind === "user" ? ownerName() : (M[m.author] ? M[m.author].name : "비서");
       return who + ": " + m.text;
@@ -366,12 +540,14 @@
     } finally { clearTimeout(t); }
   }
 
-  async function callAI(member, S, roomId, promptText) {
+  async function callAI(member, S, roomId, promptText, skill) {
     const key = getKeyStore()[member.provider];
     if (!key) throw new Error("API 키가 없어요");
     const model = modelFor(member);
-    const sys = systemPrompt(member);
-    const hi = transcript(S, roomId, 14) + "\n" + ownerName() + ": " + promptText;
+    const sys = systemPrompt(member, skill);
+    const maxTok = skill ? SKILL_TOKENS : CHAT_TOKENS;
+    const win = skill ? SKILL_WINDOW : CHAT_WINDOW;
+    const hi = transcript(S, roomId, win) + "\n" + ownerName() + ": " + promptText;
 
     if (member.provider === "gemini") {
       const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -382,7 +558,7 @@
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: sys }] },
           contents: [{ role: "user", parts: [{ text: hi }] }],
-          generationConfig: { temperature: 0.8, maxOutputTokens: 512 }
+          generationConfig: { temperature: 0.8, maxOutputTokens: maxTok }
         })
       });
       const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
@@ -398,7 +574,7 @@
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
         body: JSON.stringify({
           model: model,
-          max_tokens: 512,
+          max_tokens: maxTok,
           messages: [{ role: "system", content: sys }, { role: "user", content: hi }]
         })
       });
@@ -421,7 +597,7 @@
           },
           body: JSON.stringify({
             model: orModel,
-            max_tokens: 512,
+            max_tokens: maxTok,
             messages: [{ role: "system", content: sys }, { role: "user", content: hi }]
           })
         });
@@ -440,7 +616,7 @@
         },
         body: JSON.stringify({
           model: model,
-          max_tokens: 512,
+          max_tokens: maxTok,
           system: sys,
           messages: [{ role: "user", content: hi }]
         })
@@ -470,10 +646,13 @@
     room: "meeting",
     zone: null,
     member: null,
-    typing: null,      // { room, memberId }
+    typing: null,      // { room, memberId, skill }
     busy: false,
     mentionIdx: 0,
-    mentionList: []
+    mentionList: [],
+    skillIdx: 0,
+    skillList: [],
+    skillStart: null
   };
 
   /* ── 6. 렌더: 헤더/탭 ─────────────────────────────────── */
@@ -625,7 +804,8 @@
       html += '<div class="msg is-ai is-typing"><img class="msg-avatar" src="' + tm.avatar + '" alt="">' +
         '<div class="msg-col"><div class="msg-top"><span class="msg-name">' + esc(tm.name) + '</span>' +
         '<span class="msg-time">입력 중</span></div>' +
-        '<div class="msg-text"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span> 답을 준비하고 있어요</div></div></div>';
+        '<div class="msg-text"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span> ' +
+        (ui.typing.skill ? "🎯 /" + esc(ui.typing.skill) + " 작업 중" : "답을 준비하고 있어요") + '</div></div></div>';
     }
     body.innerHTML = html;
     scrollChatBottom();
@@ -775,7 +955,7 @@
     const el = $("#composerHint");
     if (!el) return;
     if (!missing.length) {
-      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — 부르면 바로 답해요.";
+      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — 채팅창에 / 를 치면 유튜브 스킬 메뉴가 열려요.";
     } else {
       el.textContent = "@" + missing.map(m => m.name).join(" · @") + " 은(는) ⚙️ 설정에서 API 키를 넣으면 답해요.";
     }
@@ -814,14 +994,19 @@
     const text = input.value.trim();
     if (!text) return;
     const room = ui.room;
+    const skill = findSkill(text);          // '/제목썸네일' · '/yt-package' 등
+    const before = Store.state();           // 전송 직전 상태 = 대화 히스토리
     Store.push("messages/" + room, { author: "me", kind: "user", text: text, ts: Date.now() });
     input.value = "";
     input.style.height = "auto";
     markRoomRead(room);
     hideMentionPop();
+    hideSkillPop();
     const mentioned = findMentions(text);
     const aiMembers = mentioned.filter(m => m.provider);
-    if (aiMembers.length) queueAICalls(room, text, aiMembers);
+    // 스킬은 기본 담당이 @클로 — 멘션이 없으면 클로를 부른다
+    if (skill && !aiMembers.length) aiMembers.push(M[CLAUDE_ID]);
+    if (aiMembers.length) queueAICalls(room, text, aiMembers, before, skill);
     else if (mentioned.length) {
       // 사람 비서는 각자의 Pickle이 답합니다 — 안내만 남깁니다.
       setTimeout(() => renderChat(Store.state()), 60);
@@ -833,17 +1018,17 @@
     Store.push("messages/" + room, { author: "system", kind: "system", text: text, ts: Date.now() });
   }
 
-  async function queueAICalls(room, text, list) {
+  async function queueAICalls(room, text, list, S0, skill) {
     for (const member of list) {
       if (!hasKey(member.provider)) {
         systemMsg(room, "⚙️ @" + member.name + " 을(를) 부르려면 설정에서 " + PROVIDERS[member.provider].label + " API 키를 넣어 주세요.");
         continue;
       }
-      ui.typing = { room: room, memberId: member.id };
+      ui.typing = { room: room, memberId: member.id, skill: skill ? skill.ko : "" };
       renderChat(Store.state());
       const started = Date.now();
       try {
-        const reply = await callAI(member, Store.state(), room, text);
+        const reply = await callAI(member, S0 || Store.state(), room, text, skill);
         ui.typing = null;
         Store.push("messages/" + room, {
           author: member.id, kind: "ai", text: reply, ts: Date.now(), ms: Date.now() - started
@@ -898,6 +1083,71 @@
   function autosize(el) {
     el.style.height = "auto";
     el.style.height = Math.min(132, el.scrollHeight) + "px";
+  }
+
+  /* ── 16-1. '/' 유튜브 스킬 메뉴 ───────────────────────── */
+  function showSkillPop(query, start) {
+    const pop = $("#skillPop");
+    if (!pop) return;
+    const list = filterSkills(query);
+    if (!list.length) { hideSkillPop(); return; }
+    ui.skillList = list;
+    ui.skillIdx = 0;
+    ui.skillStart = start;
+    pop.innerHTML = '<div class="sp-head"><b>유튜브 스킬</b><span>@클로에게 맡기기</span></div>' +
+      list.map((s, i) =>
+        '<button type="button" class="skill-opt' + (i === 0 ? " is-sel" : "") + '" data-skill="' + s.id + '"' +
+        ' role="option" aria-selected="' + (i === 0 ? "true" : "false") + '">' +
+        '<span class="sk-ico" aria-hidden="true">' + s.ico + '</span>' +
+        '<span class="sk-body"><span class="sk-cmd">/' + esc(s.ko) + '</span>' +
+        '<span class="sk-sub">/' + s.id + ' · ' + esc(s.desc) + '</span></span></button>'
+      ).join("");
+    pop.hidden = false;
+    const btn = $("#slashBtn");
+    if (btn) btn.classList.add("is-on");
+  }
+
+  function hideSkillPop() {
+    const pop = $("#skillPop");
+    if (pop) pop.hidden = true;
+    ui.skillList = [];
+    ui.skillStart = null;
+    const btn = $("#slashBtn");
+    if (btn) btn.classList.remove("is-on");
+  }
+
+  function syncSkillSel() {
+    const pop = $("#skillPop");
+    if (!pop) return;
+    $$(".skill-opt", pop).forEach((o, i) => {
+      const on = i === ui.skillIdx;
+      o.classList.toggle("is-sel", on);
+      o.setAttribute("aria-selected", on ? "true" : "false");
+      if (on && o.scrollIntoView) o.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function insertSkill(skill) {
+    if (!skill) return;
+    const input = $("#msgInput");
+    const v = input.value;
+    const caret = input.selectionStart == null ? v.length : input.selectionStart;
+    let start = ui.skillStart;
+    if (start == null || v.charAt(start) !== "/") {
+      const m = v.slice(0, caret).match(/(^|[\s\n])\/([^\s\/\n]{0,12})$/);
+      start = m ? caret - m[2].length - 1 : caret;
+    }
+    let head = v.slice(0, start);
+    const tail = v.slice(caret);
+    const hasAI = /@(클로|채니|재미)/.test(v);
+    if (head && !/[\s\n]$/.test(head)) head += " ";
+    const ins = (hasAI ? "" : "@클로 ") + "/" + skill.ko + " ";
+    input.value = head + ins + tail;
+    const pos = (head + ins).length;
+    input.focus();
+    input.setSelectionRange(pos, pos);
+    hideSkillPop();
+    autosize(input);
   }
 
   /* ── 17. 비서 상세 ───────────────────────────────────── */
@@ -1065,17 +1315,58 @@
       const b = e.target.closest("[data-mention]");
       if (b) { insertMention(M[b.dataset.mention]); $("#msgInput").focus(); }
     });
+    $("#skillPop").addEventListener("click", e => {
+      const b = e.target.closest("[data-skill]");
+      if (b) insertSkill(SKILL_BY_ID[b.dataset.skill]);
+    });
+    $("#slashBtn").addEventListener("click", () => {
+      const sp = $("#skillPop");
+      if (sp && !sp.hidden) { hideSkillPop(); return; }
+      const input = $("#msgInput");
+      input.focus();
+      const caret = input.selectionStart == null ? input.value.length : input.selectionStart;
+      showSkillPop("", caret);
+    });
     const input = $("#msgInput");
     input.addEventListener("input", () => {
       autosize(input);
       const caret = input.selectionStart;
       const before = input.value.slice(0, caret);
+      // '/' 로 시작하는 마지막 토큰 → 유튜브 스킬 메뉴
+      const sk = before.match(/(^|[\s\n])\/([^\s\/\n]{0,12})$/);
+      if (sk) {
+        showSkillPop(sk[2], caret - sk[2].length - 1);
+        hideMentionPop();
+        return;
+      }
+      hideSkillPop();
       const at = before.lastIndexOf("@");
       const seg = at >= 0 ? before.slice(at + 1) : "";
       if (at >= 0 && !/\s{2,}/.test(seg) && seg.length <= 8 && !seg.includes("\n")) showMentionPop(seg);
       else hideMentionPop();
     });
     input.addEventListener("keydown", e => {
+      const spop = $("#skillPop");
+      if (spop && !spop.hidden && ui.skillList.length) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          ui.skillIdx = (ui.skillIdx + 1) % ui.skillList.length;
+          syncSkillSel();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          ui.skillIdx = (ui.skillIdx - 1 + ui.skillList.length) % ui.skillList.length;
+          syncSkillSel();
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          insertSkill(ui.skillList[ui.skillIdx]);
+          return;
+        }
+        if (e.key === "Escape") { e.preventDefault(); hideSkillPop(); return; }
+      }
       const pop = $("#mentionPop");
       if (!pop.hidden && ui.mentionList.length) {
         if (e.key === "ArrowDown") {
@@ -1198,6 +1489,12 @@
       if (e.key === "Escape") {
         $$(".modal").forEach(m => { m.hidden = true; });
         hideMentionPop();
+        hideSkillPop();
+      }
+    });
+    document.addEventListener("click", e => {
+      if (!e.target.closest("#skillPop") && !e.target.closest("#msgInput") && !e.target.closest("#slashBtn")) {
+        hideSkillPop();
       }
     });
 
@@ -1221,6 +1518,26 @@
       console.error(err);
       toast("저장소를 열지 못했어요: " + String(err && err.message || err));
     }
+  }
+
+  /* ── 21. 디버그 (/?debug=1 에서만) ────────────────────────
+     슬래시 메뉴·스킬 프롬프트 조립을 눈으로 확인하기 위한 읽기 전용 창구. */
+  if (/[?&]debug=1(&|$)/.test(location.search)) {
+    window.__officeDebug = {
+      skills: SKILLS.map(s => ({ id: s.id, ko: s.ko, alias: (s.alias || []).slice() })),
+      findSkill: text => { const s = findSkill(text); return s ? s.ko : null; },
+      preview: (text, memberId) => {
+        const sk = findSkill(text);
+        const mem = M[memberId || CLAUDE_ID];
+        return {
+          member: mem.id,
+          skill: sk ? sk.ko : null,
+          maxTokens: sk ? SKILL_TOKENS : CHAT_TOKENS,
+          historyWindow: sk ? SKILL_WINDOW : CHAT_WINDOW,
+          system: systemPrompt(mem, sk)
+        };
+      }
+    };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

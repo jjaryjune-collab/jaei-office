@@ -391,6 +391,31 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .mention-opt .mo-name{font-weight:800;font-size:13px}
 .mention-opt .mo-role{color:var(--muted);font-size:11px;margin-left:auto}
 
+/* '/' 유튜브 스킬 메뉴 */
+.slash-btn{
+  flex:0 0 auto;width:44px;height:44px;border-radius:14px;font-weight:900;font-size:17px;line-height:1;
+  color:#7B5836;background:#F8EFE2;border:1px solid #EBDAC2;
+  display:inline-flex;align-items:center;justify-content:center;
+  transition:background .15s ease,color .15s ease,transform .15s ease;
+}
+.slash-btn:hover{background:#F3E3CB;transform:translateY(-1px)}
+.slash-btn.is-on{background:#8A5730;border-color:#8A5730;color:#FFF8EE}
+.skill-pop{
+  position:absolute;left:14px;bottom:76px;background:#fff;border:1px solid var(--line);
+  border-radius:16px;box-shadow:var(--shadow-m);padding:6px;
+  width:min(348px,calc(100% - 28px));max-height:min(52vh,330px);overflow:auto;z-index:21;
+}
+.skill-pop[hidden]{display:none}
+.sp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 8px 6px;font-size:11px;color:var(--muted)}
+.sp-head b{color:#8A5730;font-size:11.5px;letter-spacing:.02em}
+.skill-opt{display:flex;align-items:flex-start;gap:9px;width:100%;padding:9px;border-radius:12px;text-align:left;min-height:44px}
+.skill-opt .sk-ico{font-size:16px;line-height:1.35;flex:0 0 auto}
+.skill-opt .sk-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.skill-opt .sk-cmd{font-weight:800;font-size:13.5px;color:#4B3624}
+.skill-opt .sk-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skill-opt.is-sel,.skill-opt:hover{background:#F8EFE2}
+.skill-opt.is-sel .sk-cmd{color:#8A5730}
+
 /* ── 7. 작업실 ──────────────────────────────────────────── */
 .task-form{display:flex;gap:8px;padding:12px;margin-bottom:14px;flex-wrap:wrap}
 .task-form[hidden]{display:none}
@@ -620,6 +645,10 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
   .mention-chip{flex:0 0 auto}
   .composer{padding:9px 11px 11px}
   .mention-chip{font-size:11px;padding:3px 8px}
+  .skill-pop{left:10px;right:10px;width:auto;bottom:70px;max-height:min(58vh,340px)}
+  .skill-opt{padding:10px 9px}
+  .skill-opt .sk-cmd{font-size:14px}
+  .skill-opt .sk-sub{font-size:11px}
 }
 
 @media (max-width:400px){
