@@ -1392,8 +1392,19 @@
     });
     pop.innerHTML = html;
     pop.hidden = false;
+    positionSkillPop();
     const btn = $("#slashBtn");
     if (btn) btn.classList.add("is-on");
+  }
+
+  // 입력창 위 공간에 맞춰 메뉴 높이를 잡는다 (화면 위로 잘리지 않게)
+  function positionSkillPop() {
+    const pop = $("#skillPop");
+    const anchor = $("#composer") || (pop && pop.parentElement);
+    if (!pop || !anchor) return;
+    const r = anchor.getBoundingClientRect();
+    const room = Math.max(240, Math.floor(r.top - 14));
+    pop.style.maxHeight = Math.min(560, room) + "px";
   }
 
   function hideSkillPop() {
