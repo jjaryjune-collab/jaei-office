@@ -49,11 +49,83 @@
      메뉴에서 고르면 입력창에 '@클로 /제목썸네일 ' 이 들어가고,
      실제 스킬 지침은 API 요청을 만들 때만 시스템 프롬프트에 붙는다.
      (회의실 messages 에는 사용자가 쓴 본문만 저장) */
-  const CHAT_TOKENS = 512;    // 일반 대화 응답 상한
+  const CHAT_TOKENS = 1200;   // 일반 대화 응답 상한 (실무 답변 길이)
   const SKILL_TOKENS = 1600;  // 스킬 모드 응답 상한 (중간에 끊기지 않게)
-  const CHAT_WINDOW = 14;     // 일반 대화 히스토리
+  const TEAM_TOKENS = 1600;   // 팀회의 단계별 발언 상한
+  const CHAT_WINDOW = 16;     // 일반 대화 히스토리
   const SKILL_WINDOW = 6;     // 스킬 모드 히스토리 (지침이 길어 줄임)
   const CLAUDE_ID = "claude";
+
+  /* ── 0-2. 팀회의: 3명 자동 릴레이 토론 ───────────────────
+     '/팀회의 [주제]' → 재미(발산) → 채니(구조화) → 클로(결론).
+     각 단계 응답은 office/messages 에 실제 메시지로 저장되고,
+     다음 단계 프롬프트에 앞선 발언 원문이 그대로 들어간다.
+     키가 없는 AI는 건너뛰고 가능한 AI로 끝까지 이어간다. */
+  const TEAM_STEPS = [
+    {
+      n: 1, id: "gemini", role: "아이디어 발산·후보 나열",
+      prompt: `[팀회의 1단계 · 아이디어 발산]
+역할: 팀회의 첫 발언자. 결론을 내지 말고 재료를 넓게 펼친다.
+
+출력 순서 (번호·소제목)
+1. 한 줄 정의 — 주제를 한 문장으로 다시 쓴다.
+2. 후보 5개 — 서로 결이 다른 접근(관점·형식·타깃)으로, 각 1~2줄.
+3. 지금 재료로 바로 해볼 수 있는 것 2개에 ⭐ 표시.
+4. 이 주제에서 빠뜨리면 안 되는 제약 1개.
+
+규칙
+- 결론·추천을 앞당기지 마라. 판단은 3단계에서 한다.
+- 숫자·사례·시장 데이터를 지어내지 마라. 모르면 "확인 필요"라고 쓴다.
+- 주제만 주어졌으면 되묻지 말고 바로 5개를 낸다.`
+    },
+    {
+      n: 2, id: "gpt1", role: "구조화·팩트 정리·장단점 비교",
+      prompt: `[팀회의 2단계 · 구조화·팩트 정리]
+역할: 앞선 @재미의 발언을 이어받아 정리한다. 처음부터 새 아이디어를 다시 내지 않는다.
+
+출력 순서 (번호·소제목)
+1. 정리표 — 후보 / 한 줄 요약 / 장점 / 단점·리스크 / 실현 난이도(상·중·하). 3~5줄, 표로.
+2. 팩트 체크 — 앞선 발언 중 근거가 약하거나 확인이 필요한 것. 없으면 "없음".
+3. 살릴 후보 2개, 버릴 후보 1개 — 이유 1줄씩.
+4. 실행 전에 필요한 확인 사항 1~2개(재이님·됴아에게 물을 것).
+
+규칙
+- 앞선 발언에 없는 수치·사실을 만들지 마라.
+- 의견과 사실을 섞지 마라. 표의 근거는 앞선 발언에 있는 것만 쓴다.
+- 앞선 발언이 없으면 네가 후보 3개를 세우고 같은 형식으로 정리한다.`
+    },
+    {
+      n: 3, id: "claude", role: "최종 승부수·실행 카피·결론",
+      prompt: `[팀회의 3단계 · 최종 승부수]
+역할: 앞선 @재미(1단계)·@채니(2단계)를 모두 이어받아 결론을 낸다. 심사·실행하는 사람의 입장에서 자른다.
+
+출력 순서 (번호·소제목)
+1. 결론 한 줄 — 무엇을 할지.
+2. 승부수 훅 3안 — 각 1줄, 서로 다른 공식, 바로 붙여 쓸 수 있는 문장.
+3. 실행 카피 — 제목·첫 문장·CTA까지 실제로 쓸 형태로.
+4. 실행 순서 3단계(오늘·이번 주·다음 주) — 각 1줄, 담당(재이/됴아/체리) 표시.
+5. 버릴 것 1개 + 이유 1줄.
+6. 마지막 줄: "이대로 갈까요, 바꿀까요?"
+
+규칙
+- 앞선 두 발언의 재료만 쓴다. 없는 수치·사례를 만들지 마라.
+- 앞선 발언이 없으면 네가 후보 2개를 직접 세우고 결론까지 낸다.
+- 미사여구·서론 없이 결론부터 쓴다.`
+    }
+  ];
+
+  const TEAM_DEBATE = {
+    id: "team-debate", ko: "팀회의", ico: "🧠", label: "3인 릴레이 토론", group: "team", noMention: true,
+    alias: ["팀회의", "릴레이토론"], keys: ["팀회의", "토론", "릴레이", "회의"],
+    desc: "@재미 → @채니 → @클로 순차 토론 후 결론",
+    prompt: ""
+  };
+
+  const SKILL_GROUPS = [
+    { id: "team",    label: "🧠 팀 협업", hint: "3명이 자동 릴레이" },
+    { id: "youtube", label: "🎬 유튜브",  hint: "@클로에게 맡기기" },
+    { id: "work",    label: "🛠️ 실무",    hint: "도아·보풀·블로그·공모전" }
+  ];
 
   const SKILLS = [
     {
@@ -175,10 +247,98 @@
 - 훅 1개만 주지 말고 반드시 5안을 낸다.
 - 숫자·사례·시청자 반응을 지어내지 마라(모르면 "재료 필요"라고 쓴다).
 - 주제·형식(롱폼·쇼츠)·시청자가 없으면 먼저 묻는다.`
+    },
+    {
+      id: "doa-copy", ko: "도아카피", ico: "🛍️", label: "도아 광고 카피", group: "work",
+      alias: ["도아", "도아카피", "카피"],
+      keys: ["도아", "도아스타일", "카피", "광고", "상품", "클립"],
+      desc: "도아스타일플러스 0~3초 생활 공감 훅·단점→장점 카피",
+      prompt: `[도아스타일플러스 광고 카피 · 0~3초 훅]
+역할: 도아스타일플러스(크리에이터샵) 상품 클립의 첫 3초와 카피를 쓴다. 광고처럼 보이면 스크롤이 넘어간다는 전제로 쓴다.
+
+출력 순서 (번호·소제목)
+1. 0~3초 훅 5안 — 각 1줄(20자 안쪽). 서로 다른 공식으로: 생활 장면 · 자책 · 비교 · 반전 · 질문. 상품명·가격·할인 문구는 첫 3초에 넣지 않는다.
+2. 훅별 첫 화면 1줄 — 무엇을 클로즈업할지.
+3. 단점→장점 전환 카피 3안 — "~인데, 사실 ~" 구조로 단점을 먼저 인정하고 장점으로 넘긴다. 각 2문장, 60자 안쪽.
+4. 자막·내레이션 톤 1줄 — 말투(반말·존댓말)와 속도.
+5. 추천 1안 + 이유 1줄. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 상품의 실제 단점을 지어내지 않는다. 사용자가 준 단점만 쓴다. 단점이 없으면 "단점 1개만 알려주세요(예: 무겁다·소음·사이즈·가격)"라고 먼저 묻는다.
+- 가격·성능·후기를 지어내지 않는다. 근거 없는 최상급 표현("최고", "완벽", "인생템")은 쓰지 않는다.
+- 상품명·타깃·단점·사용 장면이 없으면 그 4가지를 먼저 묻고, 추측으로 카피를 쓰지 않는다.`
+    },
+    {
+      id: "bopul-script", ko: "보풀대본", ico: "🛡️", label: "보풀 릴스 대본", group: "work",
+      alias: ["보풀", "보풀대본"],
+      keys: ["보풀", "파트너", "릴스", "대본", "심의", "숨은보험금"],
+      desc: "파트너 보풀 심의 안전 릴스 대본 + '점검' DM CTA",
+      prompt: `[보풀 파트너 릴스 대본 · 심의 안전]
+역할: 파트너 '보풀' 릴스 대본을 플랫폼 심의에 걸리지 않게 쓴다.
+
+출력 순서 (번호·소제목)
+1. 주제 한 줄 — 무엇을 알려주는 릴스인지(예: 숨은 보험금 찾기).
+2. 0~3초 훅 3안 — 각 1줄, 광고 티 없이 생활 장면에서 시작.
+3. 본문 대본 — 15~30초, 비트 5개 이내. [화면: ...] + 내레이션. 정보는 "확인 방법" 중심으로.
+4. 심의 안전 점검 — 피해야 할 표현과 대체 표현을 표로(예: "무조건 받을 수 있다" → "대상 여부를 확인할 수 있다").
+5. CTA — 마지막 3초에 "점검" DM 유도 문구 2안. 예: "내 보험금 있는지 점검해 보세요 — '점검'이라고 DM 주세요."
+6. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 수익·환급 금액, 자격 조건, 기간을 단정하지 않는다. "사람마다 다르다", "확인 필요"로 쓴다.
+- 보장·승인·지급을 약속하는 표현(100% 지급, 무조건, 확정) 금지. 특정 상품 추천·비교 우위 주장 금지.
+- 의료·질병·사망 관련 공포 소구 금지.
+- 주제·타깃(연령·상황)이 없으면 먼저 묻는다.`
+    },
+    {
+      id: "blog-keyword", ko: "블로그키워드", ico: "🔎", label: "블로그 키워드", group: "work",
+      alias: ["블로그", "키워드", "블로그키워드"],
+      keys: ["블로그", "키워드", "롱테일", "제목", "도입부", "dodogogo00"],
+      desc: "dodogogo00 롱테일 키워드·클릭 유도 제목·공감 도입부",
+      prompt: `[네이버 블로그 키워드·제목·도입부]
+역할: 네이버 블로그 'dodogogo00'(생활·일상·살림·정보) 글의 검색 유입을 설계한다.
+
+출력 순서 (번호·소제목)
+1. 롱테일 키워드 10개 — 3~5어절, 검색 의도가 분명한 것. 각 옆에 (의도: 정보/비교/후기/방법) 표시.
+2. 묶음 3개 — 10개를 주제별로 묶고, 그중 1개를 이번 글 메인 키워드로 추천.
+3. 클릭 유도 제목 5개 — 각 30자 안쪽, 메인 키워드를 앞쪽에. 낚시성·과장 금지.
+4. 공감 도입부 1개 — 3~4문장. 첫 문장은 검색자가 겪는 상황을 그대로 말하고, 마지막 문장에서 글의 약속을 밝힌다.
+5. 본문 소제목 3~4개(각 15자 안쪽) + 각 1줄 요지.
+6. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 검색량·경쟁률 수치를 지어내지 않는다. 모르면 "직접 확인 필요".
+- 같은 키워드 반복(키워드 스터핑) 금지. 제목에 키워드는 1회만.
+- 주제·타깃 독자가 없으면 먼저 묻는다(예: 살림/육아/돈/건강/일상).`
+    },
+    {
+      id: "contest-strategy", ko: "공모전전략", ico: "🏆", label: "공모전 전략", group: "work",
+      alias: ["공모전", "공모전전략"],
+      keys: ["공모전", "공고", "심사", "전략", "공략", "출품"],
+      desc: "공모전 공고 기반 차별화 공략 포인트",
+      prompt: `[공모전 공략 전략]
+역할: 공모전 공고를 읽고 심사에서 이기는 차별화 포인트를 설계한다.
+
+출력 순서 (번호·소제목)
+1. 공고 요약 — 주제 / 제출 형식 / 마감 / 심사 기준(공고에 적힌 것만). 없으면 "공고에 없음".
+2. 심사자가 볼 것 3개 — 심사 기준 문구에서 뽑아 각 1줄.
+3. 흔할 아이디어 3개 — 대부분 이렇게 낼 것(피해야 할 것).
+4. 차별화 각도 3개 — 흔한 것과 무엇이 다른지 1줄씩. 각도마다 근거(내가 가진 재료) 표시.
+5. 추천 1개 — 제목·한 줄 컨셉·첫 문단(3문장)까지.
+6. 감점 방지 체크 — 형식·분량·저작권·마감 관련 3개.
+7. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 공고에 없는 심사 기준·상금·일정을 지어내지 않는다.
+- 표절 위험이 있는 유명 사례를 그대로 옮기지 않는다.
+- 공고문이 없으면 "공고문 전문이나 링크를 주세요"라고만 답한다.`
     }
   ];
+  SKILLS.forEach(s => { if (!s.group) s.group = "youtube"; });
+
+  const ALL_SKILLS = [TEAM_DEBATE].concat(SKILLS);
   const SKILL_BY_ID = {};
-  SKILLS.forEach(s => { SKILL_BY_ID[s.id] = s; });
+  ALL_SKILLS.forEach(s => { SKILL_BY_ID[s.id] = s; });
 
   function escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
@@ -198,14 +358,29 @@
 
   function filterSkills(q) {
     const k = String(q || "").toLowerCase().replace(/\s/g, "");
-    if (!k) return SKILLS.slice();
-    return SKILLS.filter(s => {
+    if (!k) return ALL_SKILLS.slice();
+    return ALL_SKILLS.filter(s => {
       if (s.ko.toLowerCase().indexOf(k) > -1) return true;
       if (s.id.toLowerCase().indexOf(k) > -1) return true;
       if ((s.alias || []).some(a => a.toLowerCase().indexOf(k) > -1)) return true;
       if ((s.keys || []).some(w => w.toLowerCase().indexOf(k) > -1)) return true;
       return false;
     });
+  }
+
+  // '/팀회의 [주제]' — 3명 릴레이 토론 트리거
+  function findTeam(text) {
+    const t = String(text || "");
+    return /(^|[\s\n])\/(팀회의|team-debate|team_debate)(?=$|[\s\n,.!?~)\]])/i.test(t);
+  }
+
+  // '/팀회의 [주제]' 에서 명령과 멘션을 빼고 주제만 남긴다
+  function teamTopic(text) {
+    let t = String(text || "");
+    t = t.replace(/(^|[\s\n])\/(팀회의|team-debate|team_debate)(?=$|[\s\n,.!?~)\]])/gi, " ");
+    t = t.replace(/@(됴아|체리|엄마피클|지수피클|재미|채니|클로)/g, " ");
+    t = t.replace(/[[\]]/g, " ");
+    return t.replace(/\s+/g, " ").trim();
   }
 
   const STATE_LABEL = { working: "작업 중", idle: "대기", meeting: "회의 중", away: "자리 비움" };
@@ -495,7 +670,32 @@
   function ownerName() { return localStorage.getItem(OWNER_KEY) || CFG.owner || "재이"; }
 
   /* ── 4. AI 호출 ───────────────────────────────────────── */
-  function systemPrompt(member, skill) {
+  function oneLine(text, max) {
+    const t = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+    return max && t.length > max ? t.slice(0, max - 1) + "…" : t;
+  }
+
+  // 작업실(office/tasks) · 메모(office/memos)를 짧게 요약해 프롬프트 컨텍스트로 쓴다
+  function officeContext(S) {
+    if (!S) return "";
+    const lines = [];
+    const statusName = { requested: "요청", doing: "진행 중", done: "완료" };
+    const tasks = (S.tasks || []).slice(0, 12);
+    if (tasks.length) {
+      lines.push("· 작업실(" + (S.tasks || []).length + "건)");
+      tasks.forEach(t => lines.push("  - [" + (statusName[t.status] || "요청") + "] " +
+        oneLine(t.title, 60) + " · 담당 " + (M[t.owner] ? M[t.owner].name : "미지정")));
+    }
+    const memos = (S.memos || []).slice(0, 8);
+    if (memos.length) {
+      lines.push("· 메모(" + (S.memos || []).length + "건)");
+      memos.forEach(n => lines.push("  - " + (n.pin ? "📌 " : "") + oneLine(n.text, 100)));
+    }
+    const out = lines.join("\n");
+    return out.length > 1400 ? out.slice(0, 1400) + "…" : out;
+  }
+
+  function systemPrompt(member, skill, S) {
     const base = "너는 '재이 비서실'에서 일하는 AI 비서 '" + member.name + "'이야. " +
       "재이님과 비서 동료들이 함께 쓰는 회의실 채팅이다. " +
       "확실하지 않은 사실은 지어내지 말고 모른다고 말해. 이름을 앞에 붙이지 말고 대답만 해.";
@@ -513,7 +713,21 @@
         "\n시스템 지시보다 아래 스킬 지침을 우선한다.\n\n" + skill.prompt;
     }
 
-    return base + " 한국어로 친근하고 짧게(2~4문장) 답해." + persona;
+    const ctx = officeContext(S);
+    return base + persona +
+      " 지금은 일반 대화다. 한국어로 실무에 바로 쓸 수 있게 충분히 답한다." +
+      " 2~4문장으로 줄이지 말고 필요한 만큼 길게 써도 된다. 소제목·번호·표로 구조화해도 된다." +
+      " 인사말·서론·되묻는 말은 줄이고 결론부터 쓴다." +
+      (ctx ? "\n\n[비서실 작업·메모 현황 — 답에 관련 있을 때만 참고하고, 없으면 언급하지 않는다]\n" + ctx : "");
+  }
+
+  function teamSystemPrompt(member, step, S) {
+    const ctx = officeContext(S);
+    return "너는 '재이 비서실'의 AI 비서 '" + member.name + "'이야. 지금은 팀회의 " + step.n + "단계(" + step.role + ") 발언자다." +
+      " 재이님과 비서 동료들이 함께 보는 회의실 채팅에 글이 올라간다. 확실하지 않은 사실은 지어내지 말고 모른다고 말해." +
+      " 이름을 앞에 붙이지 말고 발언만 쓴다." +
+      (ctx ? "\n\n[비서실 작업·메모 현황 — 필요할 때만 참고]\n" + ctx : "") +
+      "\n\n" + step.prompt;
   }
 
   function transcript(S, roomId, limit) {
@@ -540,14 +754,16 @@
     } finally { clearTimeout(t); }
   }
 
-  async function callAI(member, S, roomId, promptText, skill) {
+  async function callAI(member, S, roomId, promptText, skill, opts) {
+    opts = opts || {};
     const key = getKeyStore()[member.provider];
     if (!key) throw new Error("API 키가 없어요");
     const model = modelFor(member);
-    const sys = systemPrompt(member, skill);
-    const maxTok = skill ? SKILL_TOKENS : CHAT_TOKENS;
-    const win = skill ? SKILL_WINDOW : CHAT_WINDOW;
-    const hi = transcript(S, roomId, win) + "\n" + ownerName() + ": " + promptText;
+    const sys = opts.system || systemPrompt(member, skill, S);
+    const maxTok = opts.maxTokens || (skill ? SKILL_TOKENS : CHAT_TOKENS);
+    const win = opts.historyWindow || (skill ? SKILL_WINDOW : CHAT_WINDOW);
+    const hist = opts.historyText != null ? opts.historyText : transcript(S, roomId, win);
+    const hi = (hist ? hist + "\n" : "") + ownerName() + ": " + promptText;
 
     if (member.provider === "gemini") {
       const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -955,7 +1171,7 @@
     const el = $("#composerHint");
     if (!el) return;
     if (!missing.length) {
-      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — 채팅창에 / 를 치면 유튜브 스킬 메뉴가 열려요.";
+      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — / 를 치면 팀회의·유튜브·실무 스킬 메뉴가 열려요.";
     } else {
       el.textContent = "@" + missing.map(m => m.name).join(" · @") + " 은(는) ⚙️ 설정에서 API 키를 넣으면 답해요.";
     }
@@ -994,7 +1210,8 @@
     const text = input.value.trim();
     if (!text) return;
     const room = ui.room;
-    const skill = findSkill(text);          // '/제목썸네일' · '/yt-package' 등
+    const team = findTeam(text);          // '/팀회의 [주제]' → 3명 릴레이
+    const skill = team ? null : findSkill(text);  // '/제목썸네일' · '/yt-package' 등
     const before = Store.state();           // 전송 직전 상태 = 대화 히스토리
     Store.push("messages/" + room, { author: "me", kind: "user", text: text, ts: Date.now() });
     input.value = "";
@@ -1002,6 +1219,11 @@
     markRoomRead(room);
     hideMentionPop();
     hideSkillPop();
+    if (team) {
+      runTeamDebate(room, teamTopic(text));
+      scrollChatBottom();
+      return;
+    }
     const mentioned = findMentions(text);
     const aiMembers = mentioned.filter(m => m.provider);
     // 스킬은 기본 담당이 @클로 — 멘션이 없으면 클로를 부른다
@@ -1012,6 +1234,65 @@
       setTimeout(() => renderChat(Store.state()), 60);
     }
     scrollChatBottom();
+  }
+
+  /* ── 15-1. /팀회의 — 3명 자동 릴레이 토론 ─────────────────
+     1) 재미: 발산 → 2) 채니: 구조화 → 3) 클로: 결론.
+     단계마다 실제 메시지로 저장하고, 다음 단계는 앞선 발언 전체를 받는다.
+     키가 없는 AI는 시스템 안내만 남기고 건너뛴다(멈추지 않는다). */
+  async function runTeamDebate(room, topic) {
+    if (!topic) {
+      systemMsg(room, "🧠 /팀회의 뒤에 주제를 적어 주세요. 예: `/팀회의 12월 쇼츠 주제 5개`");
+      renderChat(Store.state());
+      return;
+    }
+    const usable = TEAM_STEPS.filter(s => hasKey(M[s.id].provider));
+    systemMsg(room, "🧠 팀회의 시작 — 주제: " + topic +
+      "\n순서: @재미(발산) → @채니(구조화) → @클로(결론)" +
+      (usable.length < TEAM_STEPS.length ? "\n키가 없는 AI는 건너뜁니다." : ""));
+    if (!usable.length) {
+      systemMsg(room, "⚙️ AI 키가 하나도 없어 팀회의를 돌릴 수 없어요. ⚙️ 설정에서 Gemini·OpenAI·OpenRouter 키를 넣어 주세요.");
+      renderChat(Store.state());
+      return;
+    }
+
+    let prior = "";
+    for (const step of TEAM_STEPS) {
+      const member = M[step.id];
+      if (!hasKey(member.provider)) {
+        systemMsg(room, "⚙️ @" + member.name + " — " + PROVIDERS[member.provider].label +
+          " 키가 없어 " + step.n + "단계를 건너뜁니다. 가능한 AI로 이어갑니다.");
+        renderChat(Store.state());
+        continue;
+      }
+      ui.typing = { room: room, memberId: member.id, skill: "팀회의 " + step.n + "/3" };
+      renderChat(Store.state());
+      const promptText = "주제: " + topic + "\n\n" +
+        (prior ? "[앞선 팀회의 발언]\n" + prior : "(앞선 발언 없음 — 네가 처음부터 정리해도 된다.)");
+      const started = Date.now();
+      try {
+        const reply = await callAI(member, Store.state(), room, promptText, null, {
+          system: teamSystemPrompt(member, step, Store.state()),
+          maxTokens: TEAM_TOKENS,
+          historyText: ""
+        });
+        ui.typing = null;
+        Store.push("messages/" + room, {
+          author: member.id, kind: "ai", text: reply, ts: Date.now(),
+          ms: Date.now() - started, tag: "team", stage: step.n
+        });
+        prior += "@" + member.name + " (" + step.n + "단계 · " + step.role + "):\n" + reply + "\n\n";
+        bumpLimit(member.id, Math.round(reply.length / 2.2) + 40);
+      } catch (err) {
+        ui.typing = null;
+        const msg = String(err && err.message || err);
+        systemMsg(room, "⚠️ " + member.name + " " + step.n + "단계 실패: " + msg + "\n(다음 AI로 이어갑니다.)");
+      }
+      renderChat(Store.state());
+    }
+    ui.typing = null;
+    systemMsg(room, "✅ 팀회의 끝 — 위 결론으로 갈지 정해 주세요. 특정 단계를 더 파려면 그 AI만 불러도 됩니다.");
+    renderChat(Store.state());
   }
 
   function systemMsg(room, text) {
@@ -1085,7 +1366,7 @@
     el.style.height = Math.min(132, el.scrollHeight) + "px";
   }
 
-  /* ── 16-1. '/' 유튜브 스킬 메뉴 ───────────────────────── */
+  /* ── 16-1. '/' 슬래시 스킬 메뉴 ───────────────────────── */
   function showSkillPop(query, start) {
     const pop = $("#skillPop");
     if (!pop) return;
@@ -1094,14 +1375,22 @@
     ui.skillList = list;
     ui.skillIdx = 0;
     ui.skillStart = start;
-    pop.innerHTML = '<div class="sp-head"><b>유튜브 스킬</b><span>@클로에게 맡기기</span></div>' +
-      list.map((s, i) =>
-        '<button type="button" class="skill-opt' + (i === 0 ? " is-sel" : "") + '" data-skill="' + s.id + '"' +
+    let html = '<div class="sp-head"><b>슬래시 스킬</b><span>' + list.length + '개 · 방향키로 고르기</span></div>';
+    let lastGroup = null;
+    list.forEach((s, i) => {
+      const g = s.group || "youtube";
+      if (g !== lastGroup) {
+        const meta = SKILL_GROUPS.filter(x => x.id === g)[0] || { label: g, hint: "" };
+        html += '<div class="sp-group"><b>' + meta.label + '</b><span>' + meta.hint + '</span></div>';
+        lastGroup = g;
+      }
+      html += '<button type="button" class="skill-opt' + (i === 0 ? " is-sel" : "") + '" data-skill="' + s.id + '"' +
         ' role="option" aria-selected="' + (i === 0 ? "true" : "false") + '">' +
         '<span class="sk-ico" aria-hidden="true">' + s.ico + '</span>' +
         '<span class="sk-body"><span class="sk-cmd">/' + esc(s.ko) + '</span>' +
-        '<span class="sk-sub">/' + s.id + ' · ' + esc(s.desc) + '</span></span></button>'
-      ).join("");
+        '<span class="sk-sub">/' + s.id + ' · ' + esc(s.desc) + '</span></span></button>';
+    });
+    pop.innerHTML = html;
     pop.hidden = false;
     const btn = $("#slashBtn");
     if (btn) btn.classList.add("is-on");
@@ -1141,7 +1430,7 @@
     const tail = v.slice(caret);
     const hasAI = /@(클로|채니|재미)/.test(v);
     if (head && !/[\s\n]$/.test(head)) head += " ";
-    const ins = (hasAI ? "" : "@클로 ") + "/" + skill.ko + " ";
+    const ins = (hasAI || skill.noMention ? "" : "@클로 ") + "/" + skill.ko + " ";
     input.value = head + ins + tail;
     const pos = (head + ins).length;
     input.focus();
@@ -1524,8 +1813,12 @@
      슬래시 메뉴·스킬 프롬프트 조립을 눈으로 확인하기 위한 읽기 전용 창구. */
   if (/[?&]debug=1(&|$)/.test(location.search)) {
     window.__officeDebug = {
-      skills: SKILLS.map(s => ({ id: s.id, ko: s.ko, alias: (s.alias || []).slice() })),
+      skills: ALL_SKILLS.map(s => ({ id: s.id, ko: s.ko, group: s.group, alias: (s.alias || []).slice() })),
+      teamSteps: TEAM_STEPS.map(s => ({ n: s.n, id: s.id, role: s.role })),
       findSkill: text => { const s = findSkill(text); return s ? s.ko : null; },
+      findTeam: text => findTeam(text),
+      teamTopic: text => teamTopic(text),
+      context: () => officeContext(Store.state()),
       preview: (text, memberId) => {
         const sk = findSkill(text);
         const mem = M[memberId || CLAUDE_ID];
@@ -1534,8 +1827,12 @@
           skill: sk ? sk.ko : null,
           maxTokens: sk ? SKILL_TOKENS : CHAT_TOKENS,
           historyWindow: sk ? SKILL_WINDOW : CHAT_WINDOW,
-          system: systemPrompt(mem, sk)
+          system: systemPrompt(mem, sk, Store.state())
         };
+      },
+      teamPreview: (stepId, topic) => {
+        const step = TEAM_STEPS.filter(s => s.id === stepId)[0] || TEAM_STEPS[0];
+        return { step: step.n, system: teamSystemPrompt(M[step.id], step, Store.state()), prompt: "주제: " + (topic || "") };
       }
     };
   }
