@@ -683,6 +683,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
   .ai-card-role{font-size:11px}
   .ai-card-foot{padding-top:6px}
   .ai-strip{padding:10px 11px}
+  .section-head .btn{white-space:nowrap}
 }
 
 /* ── 14. 푸터 ───────────────────────────────────────────── */

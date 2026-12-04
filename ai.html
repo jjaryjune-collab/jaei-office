@@ -35,7 +35,7 @@
 <pre id="log"></pre>
 </section>
 
-<script src="config.js?v=2026-12-04c"></script>
+<script src="config.js?v=2026-12-04d"></script>
 <script>
 /* 재이 비서실 — AI 전용 초경량 뷰 (CSS 0 · 이미지 0) */
 (function () {
@@ -228,7 +228,7 @@
       " | mode=" + (LIVE ? "live" : "local") +
       " | poll=4.0s | live=" + (LIVE ? "ON" : "LOCAL") +
       " | presence=" + Object.keys((S && S.presence) || {}).length +
-      " | msgs=" + s.msgs + " tasks=" + s.tasks + " | ai=" + s.aiToday + "/" + s.aiLogs + " | format=txt";
+      " | msgs=" + s.msgs + " tasks=" + s.tasks + " | ai=오늘" + s.aiToday + "건/기록" + s.aiLogs + " | format=txt";
     $("meta").textContent = line;
   }
 
@@ -396,6 +396,7 @@
       var asum = String(parts[1] || "").trim();
       if (!atask) return "[오류] 작업명이 필요합니다. 예: a gpt1 블로그 5편 제목 훅 | 제목 3안 추천";
       var byId = OWNER_BY_LABEL[label] || "app";
+      lastCmd = "a";
       return post("office/ai_logs", {
         ai: aid, task: atask.slice(0, 140), kind: "etc", summary: asum.slice(0, 260),
         status: "done", room: roomId(lastCmd.split(/\s+/)[1] || "work"), by: byId, ts: Date.now()
