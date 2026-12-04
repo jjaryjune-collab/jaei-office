@@ -1507,7 +1507,7 @@
     const el = $("#composerHint");
     if (!el) return;
     if (!missing.length) {
-      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — / 를 치면 팀회의·유튜브·실무 스킬 메뉴가 열려요.";
+      el.textContent = "✨ @재미 · @채니 · @클로 연결됨 — / 를 치면 팀회의·사무·유튜브·실무 스킬 메뉴가 열려요.";
     } else {
       el.textContent = "@" + missing.map(m => m.name).join(" · @") + " 은(는) ⚙️ 설정에서 API 키를 넣으면 답해요.";
     }
@@ -1745,6 +1745,7 @@
     pop.innerHTML = html;
     pop.hidden = false;
     positionSkillPop();
+    pop.scrollTop = 0;   // 메뉴를 열 때마다 맨 위부터 (헤더가 잘리지 않게)
     const btn = $("#slashBtn");
     if (btn) btn.classList.add("is-on");
   }
