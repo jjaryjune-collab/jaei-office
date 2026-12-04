@@ -637,10 +637,10 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .ai-mini{display:flex;align-items:center;gap:8px;text-align:left;background:#FFFCF7;border:1px solid var(--line-soft);border-radius:12px;padding:7px 9px;min-width:0}
 .ai-mini:hover{border-color:#DFC9AC;background:#FFF9F0}
 .ai-mini img{width:26px;height:26px;border-radius:50%;object-fit:cover;object-position:top center;background:#F6EEDF;flex:0 0 auto}
-.ai-mini .body{min-width:0;flex:1}
+.ai-mini .body{display:block;min-width:0;flex:1;overflow:hidden}
 .ai-mini .top{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:800}
 .ai-mini .top i{font-style:normal;font-size:10.5px;font-weight:800;color:var(--brown);background:#F6E9D8;border-radius:999px;padding:0 6px}
-.ai-mini .last{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-mini .last{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .ai-mini.is-zero .top i{background:#F2EDE5;color:#A49380}
 /* 기록 모달 */
 .modal-wide{width:min(720px,100%)}
@@ -670,6 +670,19 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
   .ai-cards{grid-template-columns:1fr}
   .ai-card{padding:12px}
   .ai-strip-row{grid-template-columns:1fr}
+}
+
+@media (max-width:560px){
+  .ai-today{margin:10px 0 0}
+  .ai-today-head{gap:8px;margin-bottom:8px}
+  .ai-today-title h3{font-size:15px}
+  .ai-today-title .sub{display:none}
+  .ai-card{padding:10px 12px 8px;gap:7px}
+  .ai-card-list{min-height:0;gap:5px}
+  .ai-card-item:nth-child(2){display:none}
+  .ai-card-role{font-size:11px}
+  .ai-card-foot{padding-top:6px}
+  .ai-strip{padding:10px 11px}
 }
 
 /* ── 14. 푸터 ───────────────────────────────────────────── */

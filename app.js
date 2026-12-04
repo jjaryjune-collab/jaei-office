@@ -1203,8 +1203,8 @@
       const team = m.tag === "team";
       out.push({
         ai: m.author, ts: +m.ts || 0,
-        task: team ? "팀회의 " + (m.stage || "") + "단계 발언" : oneLine(m.text, 90),
-        summary: oneLine(m.text, 260), kind: team ? "team" : "chat", status: "done",
+        task: team ? "팀회의 " + (m.stage || "") + "단계 발언" : oneLine(m.text, 110),
+        summary: "", kind: team ? "team" : "chat", status: "done",
         room: r.id, by: "", ms: m.ms || 0, tokens: 0, src: "message"
       });
     }));
