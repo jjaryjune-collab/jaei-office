@@ -699,7 +699,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 /* ── 16. 반응형 ─────────────────────────────────────────── */
 @media (max-width:920px){
   .meeting-grid{grid-template-columns:1fr}
-  .room-list{flex-direction:row;overflow-x:auto;position:static;padding-bottom:4px}
+  .room-list{flex-direction:row;overflow-x:auto;position:static;padding-bottom:4px;min-width:0;max-width:100%}
   .room-item{min-width:150px;flex:0 0 auto;padding:10px 11px}
   .chat{height:min(72vh,580px)}
   .lrow{grid-template-columns:40px minmax(0,1fr) auto;row-gap:8px}
