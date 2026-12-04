@@ -1384,7 +1384,7 @@
     if (entry.ms) payload.ms = entry.ms;
     if (entry.tokens) payload.tokens = entry.tokens;
     if (entry.ref) payload.ref = entry.ref;
-    Store.push("ai_logs", payload);
+    try { Store.push("ai_logs", payload); } catch (e) { console.warn("[AI 활동 기록] 저장 실패", e); }
   }
 
   /* ── 13. 전체 렌더 ───────────────────────────────────── */
