@@ -1750,13 +1750,15 @@
     if (btn) btn.classList.add("is-on");
   }
 
-  // 입력창 위 공간에 맞춰 메뉴 높이를 잡는다 (화면 위로 잘리지 않게)
+  // 입력창 위 공간에 맞춰 메뉴 높이를 잡는다 (위쪽 탭 바·화면 밖으로 잘리지 않게)
   function positionSkillPop() {
     const pop = $("#skillPop");
     const anchor = $("#composer") || (pop && pop.parentElement);
     if (!pop || !anchor) return;
     const r = anchor.getBoundingClientRect();
-    const room = Math.max(240, Math.floor(r.top - 14));
+    const tabs = $("#tabs");
+    const topLimit = tabs ? tabs.getBoundingClientRect().bottom + 10 : 10;
+    const room = Math.max(220, Math.floor(r.top - 2 - topLimit));
     pop.style.maxHeight = Math.min(560, room) + "px";
   }
 
