@@ -23,6 +23,27 @@
   const M = {};
   MEMBERS.forEach(m => { M[m.id] = m; });
 
+  /* ── 유료 API AI 3종 (채니·클로·재미) ───────────────────
+     재이님이 "오늘 얘네가 무슨 일을 했는지 모르겠다"고 한 지점을 풀기 위해
+     실무 역할과 활동 기록(office/ai_logs)을 한곳에 모아 보여준다. */
+  const AI_IDS = ["gpt1", "claude", "gemini"];
+  const AI_PRACTICE = {
+    gpt1:   "영문 가사 · 클릭 훅",
+    claude: "블로그·보풀 대본 · 톤 검수",
+    gemini: "도아 · 키워드 · 공모전 분석"
+  };
+  const AI_KINDS = {
+    draft: "초안", review: "검수", analysis: "분석", copy: "카피", title: "제목·패키징",
+    shorts: "쇼츠", seo: "SEO", comment: "댓글", keyword: "키워드", script: "대본",
+    contest: "공모전", team: "팀회의", chat: "대화", task: "작업", etc: "기타", failed: "실패"
+  };
+  const SKILL_KIND = {
+    "yt-package": "title", "yt-shorts": "shorts", "yt-seo": "seo", "yt-comment": "comment",
+    "yt-viral": "analysis", "yt-script": "script", "doa-copy": "copy", "bopul-script": "script",
+    "blog-keyword": "keyword", "contest-strategy": "contest"
+  };
+  const AI_STATUS_LABEL = { done: "완료", started: "진행", failed: "실패" };
+
   const ROOMS = [
     { id: "cmd",     name: "지휘실",   ico: "👑", desc: "대장 됴아가 지시를 정리하는 방" },
     { id: "meeting", name: "대회의실", ico: "🗂️", desc: "다 같이 모여 이야기하는 방" },
@@ -492,7 +513,8 @@
         memos: [],
         limits: d.limits || base.limits,
         tokens: d.tokens || {},
-        presence: d.presence || {}
+        presence: d.presence || {},
+        aiLogs: []
       };
       MEMBERS.forEach(m => {
         const src = (d.members && d.members[m.id]) || {};
@@ -508,6 +530,7 @@
       });
       out.tasks = toArray(d.tasks).sort((a, b) => (b.ts || 0) - (a.ts || 0));
       out.memos = toArray(d.memos).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      out.aiLogs = toArray(d.ai_logs).sort((a, b) => (b.ts || 0) - (a.ts || 0));
       return out;
     }
 
@@ -868,7 +891,9 @@
     mentionList: [],
     skillIdx: 0,
     skillList: [],
-    skillStart: null
+    skillStart: null,
+    aiFilter: "all",
+    aiRange: "today"
   };
 
   /* ── 6. 렌더: 헤더/탭 ─────────────────────────────────── */
@@ -1146,6 +1171,222 @@
     ).join("") : '<div class="kempty">아직 메모가 없어요.</div>';
   }
 
+  /* ── 12-1. AI 3종(채니·클로·재미) 활동 집계 ─────────────
+     세 갈래를 합쳐 '오늘 해낸 일'로 보여준다.
+       ① office/ai_logs — 피클·서브에이전트·앱이 남긴 기록 (가장 자세함)
+       ② office/messages — AI가 실제로 답한 메시지 (기록에 없는 것만)
+       ③ office/tasks — AI가 담당자로 지정된 작업 카드
+      같은 일이 두 번 세지 않도록 ai_logs.ref.message / ref.task 로 중복을 뺀다. */
+  function aiKindChip(kind, status) {
+    const k = status === "failed" ? "failed" : (kind || "etc");
+    const label = status === "failed" ? "실패" : (AI_KINDS[k] || "기타");
+    return '<span class="ai-kind k-' + esc(k) + '">' + esc(label) + '</span>';
+  }
+
+  function aiEvents(S) {
+    const out = [];
+    const usedMsg = {};
+    const usedTask = {};
+    (S.aiLogs || []).forEach(l => {
+      if (!l || AI_IDS.indexOf(l.ai) < 0) return;
+      out.push({
+        ai: l.ai, ts: +l.ts || 0, task: l.task || "", summary: l.summary || "",
+        kind: l.kind || "etc", status: l.status || "done", room: l.room || "",
+        by: l.by || "", ms: l.ms || 0, tokens: l.tokens || 0, src: "log"
+      });
+      if (l.ref && l.ref.message) usedMsg[l.ref.message] = 1;
+      if (l.ref && l.ref.task) usedTask[l.ref.task] = 1;
+    });
+    ROOMS.forEach(r => (S.messages[r.id] || []).forEach(m => {
+      if (!m || m.kind !== "ai" || AI_IDS.indexOf(m.author) < 0) return;
+      if (usedMsg[m.id]) return;
+      const team = m.tag === "team";
+      out.push({
+        ai: m.author, ts: +m.ts || 0,
+        task: team ? "팀회의 " + (m.stage || "") + "단계 발언" : oneLine(m.text, 90),
+        summary: oneLine(m.text, 260), kind: team ? "team" : "chat", status: "done",
+        room: r.id, by: "", ms: m.ms || 0, tokens: 0, src: "message"
+      });
+    }));
+    (S.tasks || []).forEach(t => {
+      if (!t || AI_IDS.indexOf(t.owner) < 0 || usedTask[t.id]) return;
+      out.push({
+        ai: t.owner, ts: +t.ts || 0, task: oneLine(t.title, 100), summary: "",
+        kind: "task", status: t.status === "done" ? "done" : (t.status === "doing" ? "started" : "started"),
+        room: "work", by: "", ms: 0, tokens: 0, src: "task"
+      });
+    });
+    return out.sort((a, b) => b.ts - a.ts);
+  }
+
+  function dayStartMs(offsetDays) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime() - (offsetDays || 0) * 86400000;
+  }
+
+  function aiCounts(ev) {
+    const t0 = dayStartMs(0);
+    const w0 = dayStartMs(6);
+    const res = { today: 0, week: 0, byAi: {} };
+    AI_IDS.forEach(id => { res.byAi[id] = { today: 0, week: 0, todayList: [], weekList: [] }; });
+    ev.forEach(e => {
+      const b = res.byAi[e.ai];
+      if (!b) return;
+      if (e.ts >= w0) { b.week++; res.week++; b.weekList.push(e); }
+      if (e.ts >= t0 && e.status !== "failed") { b.today++; res.today++; b.todayList.push(e); }
+    });
+    return res;
+  }
+
+  function aiItemLine(e, withDay) {
+    const dayTag = withDay ? '<span class="ai-kind" style="background:#F1ECE2;color:#A49380">' + esc(relTime(e.ts)) + '</span>' : "";
+    const text = e.task || e.summary || "(내용 없음)";
+    return '<span class="ai-card-item">' + aiKindChip(e.kind, e.status) + dayTag +
+      '<span class="t">' + esc(text) + '</span></span>';
+  }
+
+  function renderAiToday(S) {
+    const box = $("#aiToday");
+    if (!box) return;
+    const ev = aiEvents(S);
+    const c = aiCounts(ev);
+    const cards = AI_IDS.map(id => {
+      const m = M[id];
+      const b = c.byAi[id];
+      const list = b.todayList.slice(0, 2);
+      if (list.length < 2) {
+        b.weekList.filter(e => e.ts < dayStartMs(0)).slice(0, 2 - list.length).forEach(e => {
+          list.push(Object.assign({}, e, { _old: true }));
+        });
+      }
+      const body = list.length
+        ? list.map(e => aiItemLine(e, !!e._old)).join("")
+        : '<div class="ai-card-empty">오늘 기록이 아직 없어요' + (b.week ? " (최근 7일 " + b.week + "건)" : "") + '</div>';
+      return '<article class="ai-card">' +
+        '<div class="ai-card-head">' +
+          '<img src="' + m.avatar + '" alt="">' +
+          '<div class="ai-card-id"><div class="ai-card-name">' + esc(m.name) +
+            '<span class="prov">' + esc(PROVIDERS[m.provider].short) + '</span></div>' +
+            '<div class="ai-card-role">' + esc(AI_PRACTICE[id]) + '</div></div>' +
+          '<div class="ai-card-count"><b>' + b.today + '</b><span>오늘 건수</span></div>' +
+        '</div>' +
+        '<div class="ai-card-list">' + body + '</div>' +
+        '<div class="ai-card-foot"><span>오늘 ' + b.today + '건 · 최근 7일 ' + b.week + '건</span>' +
+          '<button type="button" data-open-ailog data-ai-filter="' + id + '">기록 보기 →</button></div>' +
+      '</article>';
+    }).join("");
+
+    box.innerHTML =
+      '<div class="ai-today-head">' +
+        '<div class="ai-today-title"><h3>🤖 오늘 채니·클로·재미가 해낸 일</h3>' +
+        '<span class="sub">실무 초안·검수·분석 기록이 자동으로 쌓입니다</span></div>' +
+        '<div class="ai-today-actions">' +
+          '<span class="ai-count-pill"><b>' + c.today + '</b>건 오늘</span>' +
+          '<button type="button" class="chip chip-btn" data-open-ailog data-ai-filter="all">전체 기록 →</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ai-cards">' + cards + '</div>' +
+      '<p class="ai-today-foot">※ 채니(OpenAI)·클로(Claude)·재미(Gemini)에 맡긴 일은 <code>office/ai_logs</code>·회의실 메시지·작업실 카드에서 자동 집계됩니다.</p>';
+  }
+
+  function renderAiStrip(S) {
+    const box = $("#aiStrip");
+    if (!box) return;
+    const ev = aiEvents(S);
+    const c = aiCounts(ev);
+    const row = AI_IDS.map(id => {
+      const m = M[id];
+      const b = c.byAi[id];
+      const last = (b.todayList[0] || b.weekList[0]);
+      return '<button type="button" class="ai-mini' + (b.today ? "" : " is-zero") + '"' +
+        ' data-open-ailog data-ai-filter="' + id + '">' +
+        '<img src="' + m.avatar + '" alt="">' +
+        '<span class="body"><span class="top">' + esc(m.name) + '<i>' + b.today + '건</i></span>' +
+        '<span class="last">' + esc(last ? (last.task || last.summary) : "오늘 기록 없음") + '</span></span></button>';
+    }).join("");
+    box.innerHTML =
+      '<div class="ai-strip-head"><div class="h">🤖 오늘 AI 3종 활동 <span>총 ' + c.today + '건</span></div>' +
+        '<button type="button" class="more" data-open-ailog data-ai-filter="all">전체 기록 →</button></div>' +
+      '<div class="ai-strip-row">' + row + '</div>';
+  }
+
+  function renderAiLogModal(S) {
+    const tools = $("#aiLogTools");
+    const listEl = $("#aiLogList");
+    if (!tools || !listEl) return;
+    const filt = ui.aiFilter || "all";
+    const range = ui.aiRange || "today";
+    const chip = (val, cur, label, attr) =>
+      '<button type="button" class="' + (val === cur ? "on" : "") + '" data-' + attr + '="' + val + '">' + label + '</button>';
+    tools.innerHTML =
+      '<div class="seg">' + chip("all", filt, "전체", "ai-filter") +
+        AI_IDS.map(id => chip(id, filt, M[id].name, "ai-filter")).join("") + '</div>' +
+      '<span class="gap"></span>' +
+      '<div class="seg">' + chip("today", range, "오늘", "ai-range") + chip("all", range, "전체 기간", "ai-range") + '</div>';
+
+    const ev = aiEvents(S);
+    const t0 = dayStartMs(0);
+    const list = ev.filter(e => (filt === "all" || e.ai === filt) && (range === "all" || e.ts >= t0));
+    if (!list.length) {
+      listEl.innerHTML = '<div class="ailog-empty">' + (range === "today"
+        ? "오늘 기록된 활동이 아직 없어요.<br>회의실에서 @채니·@클로·@재미에게 초안·검수를 맡기면 여기에 자동으로 쌓입니다."
+        : "아직 기록이 없어요.") + '</div>';
+      return;
+    }
+    const byName = { cherry: "체리", doa: "됴아", mom: "엄마피클", js: "지수피클", jaei: ownerName(), app: "비서실 앱", "": "" };
+    listEl.innerHTML = list.slice(0, 80).map(e => {
+      const m = M[e.ai];
+      const meta = [];
+      if (e.by) meta.push("시킨 사람 " + (byName[e.by] || e.by));
+      if (e.ms) meta.push((e.ms / 1000).toFixed(1) + "초");
+      if (e.tokens) meta.push(e.tokens + "토큰(어림)");
+      if (e.src === "message") meta.push("회의실 기록에서 집계");
+      if (e.src === "task") meta.push("작업실 카드에서 집계");
+      return '<div class="ai-log">' +
+        '<img src="' + m.avatar + '" alt="">' +
+        '<div class="ai-log-main">' +
+          '<div class="ai-log-top"><b>' + esc(m.name) + '</b>' + aiKindChip(e.kind, e.status) +
+            (e.room && R[e.room] ? '<span class="room">' + esc(R[e.room].ico + " " + R[e.room].name) + '</span>' : "") +
+            '<span class="tm">' + esc(relTime(e.ts)) + '</span></div>' +
+          '<div class="ai-log-task">' + esc(e.task || "(작업명 없음)") + '</div>' +
+          (e.summary ? '<div class="ai-log-sum">' + esc(e.summary) + '</div>' : "") +
+          (meta.length ? '<div class="ai-log-meta">' + esc(meta.join(" · ")) + '</div>' : "") +
+        '</div></div>';
+    }).join("");
+  }
+
+  function openAiLogs(filter) {
+    ui.aiFilter = filter || "all";
+    ui.aiRange = "today";
+    renderAiLogModal(Store.state());
+    const el = $("#aiLogModal");
+    if (el) el.hidden = false;
+  }
+
+  /* 앱에서 AI를 실제로 부르면 활동을 office/ai_logs 에 한 줄 남긴다 */
+  function skillKind(skill) {
+    if (!skill) return "chat";
+    return SKILL_KIND[skill.id] || "draft";
+  }
+  function logAiActivity(entry) {
+    if (!entry || AI_IDS.indexOf(entry.ai) < 0) return;
+    const payload = {
+      ai: entry.ai,
+      task: oneLine(entry.task || "", 140),
+      kind: entry.kind || "etc",
+      summary: oneLine(entry.summary || "", 260),
+      status: entry.status || "done",
+      room: entry.room || "",
+      by: entry.by || "app",
+      ts: entry.ts || Date.now()
+    };
+    if (entry.ms) payload.ms = entry.ms;
+    if (entry.tokens) payload.tokens = entry.tokens;
+    if (entry.ref) payload.ref = entry.ref;
+    Store.push("ai_logs", payload);
+  }
+
   /* ── 13. 전체 렌더 ───────────────────────────────────── */
   function renderAll(S) {
     renderHeader();
@@ -1155,6 +1396,9 @@
     renderStatus(S);
     renderLimits(S);
     renderMemos(S);
+    renderAiToday(S);
+    renderAiStrip(S);
+    if ($("#aiLogModal") && !$("#aiLogModal").hidden) renderAiLogModal(S);
     updateComposerHint();
     updateKanbanOwnerSelect();
   }
@@ -1277,12 +1521,18 @@
           historyText: ""
         });
         ui.typing = null;
-        Store.push("messages/" + room, {
+        const msgKey = Store.push("messages/" + room, {
           author: member.id, kind: "ai", text: reply, ts: Date.now(),
           ms: Date.now() - started, tag: "team", stage: step.n
         });
         prior += "@" + member.name + " (" + step.n + "단계 · " + step.role + "):\n" + reply + "\n\n";
-        bumpLimit(member.id, Math.round(reply.length / 2.2) + 40);
+        const est = Math.round(reply.length / 2.2) + 40;
+        logAiActivity({
+          ai: member.id, task: "팀회의 " + step.n + "/3 · " + topic, kind: "team", summary: reply,
+          room: room, by: "jaei", ms: Date.now() - started, tokens: est,
+          ref: msgKey ? { message: msgKey } : null
+        });
+        bumpLimit(member.id, est);
       } catch (err) {
         ui.typing = null;
         const msg = String(err && err.message || err);
@@ -1311,13 +1561,23 @@
       try {
         const reply = await callAI(member, S0 || Store.state(), room, text, skill);
         ui.typing = null;
-        Store.push("messages/" + room, {
+        const msgKey = Store.push("messages/" + room, {
           author: member.id, kind: "ai", text: reply, ts: Date.now(), ms: Date.now() - started
         });
-        bumpLimit(member.id, Math.round(reply.length / 2.2) + 40);
+        const est = Math.round(reply.length / 2.2) + 40;
+        logAiActivity({
+          ai: member.id, task: text, kind: skillKind(skill), summary: reply,
+          room: room, by: "jaei", ms: Date.now() - started, tokens: est,
+          ref: msgKey ? { message: msgKey } : null
+        });
+        bumpLimit(member.id, est);
       } catch (err) {
         ui.typing = null;
         const msg = String(err && err.message || err);
+        logAiActivity({
+          ai: member.id, task: text, kind: skillKind(skill), summary: msg,
+          status: "failed", room: room, by: "jaei", ms: Date.now() - started
+        });
         systemMsg(room, "⚠️ " + member.name + " 응답 실패: " + msg + "\n(키와 모델 이름을 확인해 주세요. 브라우저에서 직접 호출이 막힌 제공자라면 서버 프록시가 필요할 수 있어요.)");
       }
     }
@@ -1582,6 +1842,7 @@
         const which = cl.dataset.close;
         if (which === "settings") $("#settingsModal").hidden = true;
         if (which === "member") $("#memberModal").hidden = true;
+        if (which === "ailog") $("#aiLogModal").hidden = true;
       }
     });
     $("#memberCall").addEventListener("click", () => {
@@ -1596,6 +1857,22 @@
       input.focus();
       autosize(input);
       insertMention(m);
+    });
+
+    // AI 3종 활동 보드 / 기록 모달
+    $("#aiToday").addEventListener("click", e => {
+      const b = e.target.closest("[data-open-ailog]");
+      if (b) openAiLogs(b.dataset.aiFilter || "all");
+    });
+    $("#aiStrip").addEventListener("click", e => {
+      const b = e.target.closest("[data-open-ailog]");
+      if (b) openAiLogs(b.dataset.aiFilter || "all");
+    });
+    $("#aiLogTools").addEventListener("click", e => {
+      const f = e.target.closest("[data-ai-filter]");
+      if (f) { ui.aiFilter = f.dataset.aiFilter; renderAiLogModal(Store.state()); return; }
+      const rg = e.target.closest("[data-ai-range]");
+      if (rg) { ui.aiRange = rg.dataset.aiRange; renderAiLogModal(Store.state()); }
     });
 
     // 회의실

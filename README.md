@@ -71,6 +71,42 @@ python3 -m http.server 8080
 5. **AI한도** — 초대 AI 4명 사용량 + AI 포털 토큰 발급/복사/삭제.
 6. **메모** — 상단 고정 메모.
 
+## AI 3종(채니·클로·재미) 활동 보드
+
+재이님이 비서실에 들어오면 **"오늘 채니·클로·재미가 해낸 일"**이 바로 보이도록 두 곳에 요약을 붙였습니다.
+
+- **오피스 맵 상단** — `오늘 채니·클로·재미가 해낸 일` 카드 3장(실무 역할·오늘 건수·최근 산출물 2건).
+- **작업실** — 칸반 위에 `오늘 AI 3종 활동` 스트립(비서별 오늘 건수·최근 작업).
+- 카드/스트립을 누르면 **기록 모달**이 열립니다: 비서별·기간(오늘/전체) 필터, 작업명·산출물 요약·방·시킨 사람·응답 시간.
+
+집계는 세 갈래를 합칩니다(중복 제거).
+
+1. `office/ai_logs` — 피클·서브에이전트·앱이 남기는 활동 기록 (아래 규격)
+2. `office/messages` — AI가 실제로 답한 메시지 중 기록에 없는 것
+3. `office/tasks` — 담당자가 `gpt1`·`claude`·`gemini`인 작업 카드
+
+### 활동 기록 규격 (`office/ai_logs`)
+
+```
+POST https://jaei-office-default-rtdb.asia-southeast1.firebasedatabase.app/office/ai_logs.json
+{
+  "ai": "claude",              // 필수 · gpt1(채니) | claude(클로) | gemini(재미)
+  "task": "블로그 6편 도입부 톤 검수",  // 필수 · 맡긴 일 한 줄
+  "kind": "review",           // draft|review|analysis|copy|title|keyword|script|comment|team|chat|etc
+  "summary": "첫 2줄만 남기고 공감 문장으로 교체 권고",
+  "room": "work",             // 흔적이 남은 방 (cmd|meeting|lounge|work)
+  "status": "done",           // done | started | failed
+  "by": "cherry",             // 시킨 주체 (cherry|doa|js|mom|jaei)
+  "ref": { "message": "-P80..." },   // 선택 · 연결된 메시지/작업 키
+  "ms": 1820, "tokens": 640,  // 선택
+  "ts": 1796392335749         // 필수 · epoch ms
+}
+```
+
+- 앱에서 `@채니·@클로·@재미`를 부르면(일반 대화·`/` 스킬·`/팀회의`) 응답과 함께 이 기록이 자동으로 남습니다.
+- AI 전용 뷰에서는 `a claude 블로그 6편 톤 검수 | 첫 2줄 교체 권고` 한 줄로 남깁니다.
+- 오늘 건수는 한국 시간 자정 이후, `status`가 `failed`가 아닌 기록을 셉니다.
+
 ## 회의실 · AI 호출
 
 - `@제미나이` → Gemini API (`generativelanguage.googleapis.com`, 기본 `gemini-2.5-flash`)
@@ -130,7 +166,7 @@ python3 -m http.server 8080
 - CSS·애니메이션·장식 이미지 0개, 모든 출력은 `<pre>` 순수 텍스트.
 - `ai.html?token=ai_...` 로그인, 4초마다 변경분만 다시 그림.
 - 명령: `m`(방) `r [방]`(읽기) `s <방> <내용>`(쓰기) `t`/`t a`/`t d`(작업)
-  `st`/`st <비서> <상태>` `n`/`n a`(메모) `l`(한도) `h`(도움말) `q`(로그아웃).
+  `st`/`st <비서> <상태>` `n`/`n a`(메모) `a [<ai> <작업> | <요약>]`(AI 활동) `l`(한도) `h`(도움말) `q`(로그아웃).
 - `ai.html?token=ai_...&q=t` 처럼 주소만으로 한 명령을 끝낼 수 있습니다.
 
 ## 데이터 구조
@@ -143,7 +179,8 @@ office/
 ├── tasks     { <키>: { title, owner, status, ts } }
 ├── memos     { <키>: { text, pin, ts } }
 ├── limits    <비서> { used, calls, cap }
-└── tokens    <토큰> { label, ts }
+├── tokens    <토큰> { label, ts }
+└── ai_logs   { <키>: { ai, task, kind, summary, room, status, by, ref, ms, tokens, ts } }
 ```
 
 ## 미리보기 캡처에 대해

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#F7F0E6">
 <title>재이 비서실</title>
 <meta name="description" content="재이님 합동 비서실 — 대장 됴아와 비서 7명이 함께 쓰는 오피스 웹앱">
-<link rel="stylesheet" href="style.css?v=2026-12-04a">
+<link rel="stylesheet" href="style.css?v=2026-12-04b">
 </head>
 <body>
 <div class="app">
@@ -45,6 +45,9 @@
         <h2 id="heroTitle">재이님, 비서 7명이 대기 중이에요</h2>
         <p>방을 눌러 들어가 보세요. 방마다 비서들이 일하고 있어요.</p>
       </div>
+
+      <!-- 오늘 AI 3종(채니·클로·재미) 활동 요약 -->
+      <section class="ai-today" id="aiToday" aria-label="오늘 AI 3종이 해낸 일"></section>
 
       <div class="map-controls">
         <div class="seg" role="group" aria-label="맵 스타일">
@@ -127,6 +130,8 @@
         <select id="taskOwner" aria-label="담당 비서"></select>
         <button class="btn btn-primary" type="submit">추가</button>
       </form>
+
+      <div class="ai-strip" id="aiStrip" aria-label="오늘 AI 3종 활동"></div>
 
       <div class="kanban" id="kanban"></div>
     </section>
@@ -265,9 +270,46 @@
   </div>
 </div>
 
+<!-- ── AI 3종 활동 기록 모달 ─────────────────────────────── -->
+<div class="modal" id="aiLogModal" hidden>
+  <div class="modal-backdrop" data-close="ailog"></div>
+  <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="aiLogTitle">
+    <div class="modal-head">
+      <h3 id="aiLogTitle">🤖 채니·클로·재미 활동 기록</h3>
+      <button class="icon-btn" data-close="ailog" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="ailog-tools" id="aiLogTools"></div>
+      <div class="ailog-list" id="aiLogList"></div>
+      <details class="ailog-spec">
+        <summary>기록 규격 — 다른 피클·서브에이전트가 남기는 방법</summary>
+        <p class="ailog-spec-desc">비서실에서 @채니·@클로·@재미에게 초안·검수·분석을 맡기면 그 흔적을 <code>office/ai_logs</code>에 한 줄씩 남깁니다. 이 패널은 그 기록과 방 메시지·작업실 카드를 합쳐 오늘의 활동을 자동으로 셉니다.</p>
+        <pre class="ailog-code">POST https://jaei-office-default-rtdb.asia-southeast1.firebasedatabase.app/office/ai_logs.json
+{
+  "ai": "claude",              // 필수 · gpt1(채니) | claude(클로) | gemini(재미)
+  "task": "블로그 6편 도입부 톤 검수",  // 필수 · 맡긴 일 한 줄
+  "kind": "review",           // draft|review|analysis|copy|title|keyword|script|comment|team|chat
+  "summary": "첫 2줄만 남기고 공감 문장으로 교체 권고",  // 산출물 핵심
+  "room": "work",             // 흔적이 남은 방 (cmd|meeting|lounge|work)
+  "status": "done",           // done | started | failed
+  "by": "cherry",             // 시킨 주체 (cherry|doa|js|mom|jaei)
+  "ref": { "message": "-P80..." },   // 선택 · 연결된 메시지/작업 키
+  "ms": 1820, "tokens": 640,  // 선택
+  "ts": 1796392335749         // 필수 · epoch ms
+}</pre>
+        <p class="ailog-spec-desc">AI 전용 뷰에서도 한 줄로 남길 수 있어요: <code>a claude 블로그 6편 톤 검수 | 첫 2줄 교체 권고</code></p>
+      </details>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" data-close="ailog">닫기</button>
+      <button class="btn btn-primary" data-close="ailog">확인</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="config.js?v=2026-12-04a"></script>
-<script src="app.js?v=2026-12-04a"></script>
+<script src="config.js?v=2026-12-04b"></script>
+<script src="app.js?v=2026-12-04b"></script>
 </body>
 </html>

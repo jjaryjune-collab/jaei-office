@@ -35,7 +35,7 @@
 <pre id="log"></pre>
 </section>
 
-<script src="config.js"></script>
+<script src="config.js?v=2026-12-04b"></script>
 <script>
 /* 재이 비서실 — AI 전용 초경량 뷰 (CSS 0 · 이미지 0) */
 (function () {
@@ -50,6 +50,9 @@
   var ROOMS = { cmd: "지휘실", meeting: "대회의실", lounge: "라운지", work: "작업실" };
   var MEMBERS = { doa: "됴아", cherry: "체리", mom: "엄마피클", js: "지수피클", gemini: "재미", gpt1: "채니", claude: "클로" };
   var STATES = ["working", "idle", "meeting", "away"];
+  var AI_IDS = ["gpt1", "claude", "gemini"];
+  var AI_PRACTICE = { gpt1: "영문 가사·클릭 훅", claude: "블로그·보풀 대본·톤 검수", gemini: "도아·키워드·공모전 분석" };
+  var OWNER_BY_LABEL = { "체리": "cherry", "됴아": "doa", "엄마피클": "mom", "지수피클": "js" };
 
   var token = "";
   var label = "";
@@ -155,6 +158,48 @@
   }
 
   /* ── 상태 요약 ── */
+  function dayStart() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+
+  function aiEvents(S) {
+    var out = [], used = {};
+    asArray(S.ai_logs).forEach(function (l) {
+      if (!l || AI_IDS.indexOf(l.ai) < 0) return;
+      out.push({ ai: l.ai, ts: +l.ts || 0, task: l.task || "", summary: l.summary || "",
+        kind: l.kind || "etc", status: l.status || "done", room: l.room || "", by: l.by || "", src: "log" });
+      if (l.ref && l.ref.message) used[l.ref.message] = 1;
+    });
+    var msgs = S.messages || {};
+    Object.keys(ROOMS).forEach(function (r) {
+      asArray(msgs[r]).forEach(function (m) {
+        if (!m || m.kind !== "ai" || AI_IDS.indexOf(m.author) < 0 || used[m.id]) return;
+        out.push({ ai: m.author, ts: +m.ts || 0, task: String(m.text || "").replace(/\s+/g, " ").slice(0, 90),
+          summary: "", kind: m.tag === "team" ? "team" : "chat", status: "done", room: r, by: "", src: "message" });
+      });
+    });
+    return out.sort(function (a, b) { return b.ts - a.ts; });
+  }
+
+  function viewAiLogs(S) {
+    var ev = aiEvents(S || {});
+    var t0 = dayStart();
+    var today = ev.filter(function (e) { return e.ts >= t0 && e.status !== "failed"; });
+    var d = new Date();
+    var out = ["[AI 활동] " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 · 오늘 " + today.length + "건 (기록 " + asArray(S.ai_logs).length + "건)"];
+    AI_IDS.forEach(function (id) {
+      var mine = today.filter(function (e) { return e.ai === id; });
+      var last = mine[0];
+      out.push(id + " " + MEMBERS[id] + " " + mine.length + "건" + (last ? " | 최근: " + String(last.task || "").slice(0, 70) : ""));
+    });
+    out.push("");
+    out.push("최근 기록 6건:");
+    ev.slice(0, 6).forEach(function (e) {
+      out.push("- " + hm(e.ts) + " " + MEMBERS[e.ai] + " [" + e.kind + "] " + String(e.task || "").slice(0, 70) +
+        (e.summary ? " | " + String(e.summary).replace(/\s+/g, " ").slice(0, 80) : ""));
+    });
+    if (!ev.length) out.push("- (없음)");
+    return out.join("\n");
+  }
+
   function summarize(S) {
     var msgs = S.messages || {};
     var total = 0, last = 0;
@@ -166,7 +211,11 @@
       last: last,
       tasks: asArray(S.tasks).length,
       memos: asArray(S.memos).length,
-      tokens: Object.keys(S.tokens || {}).length
+      tokens: Object.keys(S.tokens || {}).length,
+      aiLogs: asArray(S.ai_logs).length,
+      aiToday: aiEvents(S || {}).filter(function (e) {
+        return e.ts >= dayStart() && e.status !== "failed";
+      }).length
     };
   }
 
@@ -179,7 +228,7 @@
       " | mode=" + (LIVE ? "live" : "local") +
       " | poll=4.0s | live=" + (LIVE ? "ON" : "LOCAL") +
       " | presence=" + Object.keys((S && S.presence) || {}).length +
-      " | msgs=" + s.msgs + " tasks=" + s.tasks + " | format=txt";
+      " | msgs=" + s.msgs + " tasks=" + s.tasks + " | ai=" + s.aiToday + "/" + s.aiLogs + " | format=txt";
     $("meta").textContent = line;
   }
 
@@ -261,6 +310,9 @@
       "st <비서> <상태> 상태 변경 (working|idle|meeting|away)",
       "n              메모 목록",
       "n a <내용>      메모 추가",
+      "a              오늘 AI 3종(채니·클로·재미) 활동",
+      "a <ai> <작업> | <요약>  AI 활동 기록 남기기",
+      "               예) a claude 블로그 6편 톤 검수 | 첫 2줄 교체 권고",
       "l              AI 한도",
       "h              이 도움말",
       "q              로그아웃",
@@ -333,6 +385,26 @@
         .then(function () { return "[메모] " + nm[1].trim().slice(0, 80); });
     }
     if (head === "l" || head === "limit" || head === "limits") return viewLimits(S);
+    if (head === "a" || head === "ai") {
+      if (!rest) return viewAiLogs(S);
+      var am = rest.match(/^(\S+)\s+([\s\S]+)$/);
+      if (!am) return "[오류] 형식: a <ai> <작업> | <요약>";
+      var aid = memberId(am[1]);
+      if (AI_IDS.indexOf(aid) < 0) return "[오류] AI는 gpt1(채니)·claude(클로)·gemini(재미)만 기록합니다.";
+      var parts = am[2].split("|");
+      var atask = String(parts[0] || "").trim();
+      var asum = String(parts[1] || "").trim();
+      if (!atask) return "[오류] 작업명이 필요합니다. 예: a gpt1 블로그 5편 제목 훅 | 제목 3안 추천";
+      var byId = OWNER_BY_LABEL[label] || "app";
+      return post("office/ai_logs", {
+        ai: aid, task: atask.slice(0, 140), kind: "etc", summary: asum.slice(0, 260),
+        status: "done", room: roomId(lastCmd.split(/\s+/)[1] || "work"), by: byId, ts: Date.now()
+      }).then(function () {
+        return getState();
+      }).then(function (S2) {
+        return "[기록] " + MEMBERS[aid] + " — " + atask.slice(0, 80) + (asum ? " | " + asum.slice(0, 60) : "") + "\n" + viewAiLogs(S2 || {});
+      });
+    }
     return "[오류] 모르는 명령: " + head + " (h=도움말)";
   }
 
@@ -360,7 +432,7 @@
   function tick() {
     getState().then(function (S) {
       var s = summarize(S || {});
-      var fp = s.msgs + "/" + s.last + "/" + s.tasks + "/" + s.memos;
+      var fp = s.msgs + "/" + s.last + "/" + s.tasks + "/" + s.memos + "/" + s.aiToday + "/" + s.aiLogs;
       setMeta(S);
       if (fp !== fingerprint) {
         fingerprint = fp;

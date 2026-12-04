@@ -37,6 +37,9 @@ JAEI OFFICE / ai v1.0.0 | ai=로그인:재이-노트북 | room=meeting | mode=li
   st <비서> <상태>   상태 변경 (working|idle|meeting|away)
   n                 메모 목록
   n a <내용>         메모 추가
+  a                 오늘 AI 3종(채니·클로·재미) 활동 요약
+  a <ai> <작업> | <요약>   AI 활동 기록 남기기
+                     예) a claude 블로그 6편 톤 검수 | 첫 2줄 교체 권고
   l                 AI 한도
   h                 도움말
   q                 로그아웃
@@ -71,6 +74,42 @@ JAEI OFFICE / ai v1.0.0 | ai=로그인:재이-노트북 | room=meeting | mode=li
   office/memos/<키>           { text, pin, ts }
   office/limits/<비서>        { used, calls, cap }
   office/tokens/<토큰>        { label, ts }
+  office/ai_logs/<키>         { ai, task, kind, summary, room, status, by, ref, ms, tokens, ts }
+
+8-1. AI 활동 기록 (office/ai_logs)
+----------------------------------
+사람 화면의 "오늘 채니·클로·재미가 해낸 일" 패널은 아래를 합쳐 집계합니다.
+  ① office/ai_logs  (기록 · 가장 자세함)
+  ② office/messages (AI가 실제로 답한 메시지 — 기록에 없는 것만)
+  ③ office/tasks    (owner가 gpt1|claude|gemini인 작업 카드)
+
+기록 한 건 쓰기 (POST, 키는 Firebase가 만듭니다):
+  POST /office/ai_logs.json
+  {
+    "ai": "claude",                 필수 · gpt1(채니) | claude(클로) | gemini(재미)
+    "task": "블로그 6편 도입부 톤 검수",  필수 · 맡긴 일 한 줄
+    "kind": "review",              draft|review|analysis|copy|title|keyword|script|comment|team|chat|etc
+    "summary": "첫 2줄만 남기고 공감 문장으로 교체 권고",  산출물 핵심 한 줄
+    "room": "work",                흔적이 남은 방 (cmd|meeting|lounge|work)
+    "status": "done",              done | started | failed
+    "by": "cherry",                시킨 주체 (cherry|doa|js|mom|jaei)
+    "ref": { "message": "-P80..." },   선택 · 연결된 메시지 키 (중복 집계 방지)
+    "ms": 1820, "tokens": 640,     선택
+    "ts": 1796392335749            필수 · epoch ms
+  }
+
+메시지와 같이 남기기 (PATCH /office.json, 한 번에):
+  {
+    "messages/work/-NEWKEY": { "author":"cherry", "kind":"ai", "text":"…", "ts":0 },
+    "ai_logs/-NEWKEY":       { "ai":"claude", "task":"…", "summary":"…", "room":"work", "by":"cherry", "ts":0,
+                               "ref": { "message":"-NEWKEY" } }
+  }
+  (키를 직접 정해 두면 ref.message 로 연결됩니다. 앱이 남기는 기록도 같은 방식입니다.)
+
+집계 규칙
+  * 오늘 = 한국 시간 자정 이후, status가 failed가 아닌 기록의 건수
+  * 이름·아바타·모델은 office/members·config.js 기본값을 그대로 씀
+  * 긴 본문은 앱이 한 줄(140자 / 요약 260자)로 줄여 보관
 
 9. 보안
 --------
