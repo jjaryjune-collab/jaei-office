@@ -35,12 +35,14 @@
   const AI_KINDS = {
     draft: "초안", review: "검수", analysis: "분석", copy: "카피", title: "제목·패키징",
     shorts: "쇼츠", seo: "SEO", comment: "댓글", keyword: "키워드", script: "대본",
-    contest: "공모전", team: "팀회의", chat: "대화", task: "작업", etc: "기타", failed: "실패"
+    contest: "공모전", team: "팀회의", chat: "대화", task: "작업", etc: "기타", failed: "실패",
+    plan: "일정 정리", card: "카드뉴스", daily: "회고"
   };
   const SKILL_KIND = {
     "yt-package": "title", "yt-shorts": "shorts", "yt-seo": "seo", "yt-comment": "comment",
     "yt-viral": "analysis", "yt-script": "script", "doa-copy": "copy", "bopul-script": "script",
-    "blog-keyword": "keyword", "contest-strategy": "contest"
+    "blog-keyword": "keyword", "contest-strategy": "contest",
+    "chief-staff": "plan", "card-news": "card", "review-check": "review", "daily-wrap": "daily"
   };
   const AI_STATUS_LABEL = { done: "완료", started: "진행", failed: "실패" };
 
@@ -143,10 +145,13 @@
   };
 
   const SKILL_GROUPS = [
-    { id: "team",    label: "🧠 팀 협업", hint: "3명이 자동 릴레이" },
-    { id: "youtube", label: "🎬 유튜브",  hint: "@클로에게 맡기기" },
-    { id: "work",    label: "🛠️ 실무",    hint: "도아·보풀·블로그·공모전" }
+    { id: "team",    label: "🧠 팀 협업",    hint: "3명이 자동 릴레이" },
+    { id: "office",  label: "🗂️ 사무·직무", hint: "비서실장·카드뉴스·심의·하루정리" },
+    { id: "youtube", label: "🎬 유튜브",    hint: "@클로에게 맡기기" },
+    { id: "work",    label: "🛠️ 실무",      hint: "도아·보풀·블로그·공모전" }
   ];
+  const SKILL_GROUP_ORDER = {};
+  SKILL_GROUPS.forEach((g, i) => { SKILL_GROUP_ORDER[g.id] = i; });
 
   const SKILLS = [
     {
@@ -353,6 +358,91 @@
 - 공고에 없는 심사 기준·상금·일정을 지어내지 않는다.
 - 표절 위험이 있는 유명 사례를 그대로 옮기지 않는다.
 - 공고문이 없으면 "공고문 전문이나 링크를 주세요"라고만 답한다.`
+    },
+    {
+      id: "chief-staff", ko: "비서실장", ico: "📋", label: "오늘·주간 할 일 정리", group: "office", member: "claude",
+      alias: ["비서실장", "할일", "일정정리"],
+      keys: ["비서실장", "할일", "할 일", "일정", "오늘", "우선순위", "약속"],
+      desc: "오늘·이번 주·나중에 할 일 표 정리 + 일정 준비물",
+      prompt: `[비서실장 · 오늘 할 일 정리]
+역할: 비서실장으로서 재이님이 던진 오늘 할 일·약속·생각을 시간과 중요도로 정리한다.
+
+출력 순서 (표·소제목)
+1. ① 오늘 꼭 할 것 — 표(시간 / 할 일 / 한 줄 메모). 시간이 없는 항목은 우선순위 순으로 뒤에.
+2. ② 이번 주 안에 할 것 — 표(요일 / 할 일 / 끝내는 기준). 요일이 없으면 "미정".
+3. ③ 나중에 할 것 — 표(할 일 / 왜 미루는지 1줄).
+4. 일정·미팅 건이 있으면 건마다 "사전 준비할 것" 1줄. 일정·미팅이 없으면 이 칸은 생략.
+5. 오늘 꼭 지킬 마감 1개 — 있으면 시각과 함께, 없으면 "오늘 마감 없음".
+6. 마지막 줄: "이대로 갈까요, 바꿀까요?"
+
+규칙
+- 사용자가 준 것만 정리한다. 없는 일·약속·마감을 만들지 않는다.
+- 시간이 없으면 지어내지 말고 "시간 미정"으로 둔다. 날짜가 없으면 오늘로 단정하지 않는다.
+- 일을 늘리지 않는다. 애매한 것은 ③에 넣고 이유를 쓴다.
+- 표 칸은 짧게(할 일 20자 안쪽). 인사말·서론 없이 표부터 쓴다.`
+    },
+    {
+      id: "card-news", ko: "카드뉴스", ico: "🖼️", label: "9장 카드뉴스 원고", group: "office", member: "claude",
+      alias: ["카드뉴스", "카드", "9장"],
+      keys: ["카드뉴스", "카드", "인스타", "9장", "장표", "원고"],
+      desc: "질문형 표지→본문→체크리스트 9장 원고",
+      prompt: `[카드뉴스 · 9장 원고]
+역할: 주제 하나를 인스타그램·블로그에 올릴 9장 카드뉴스 원고로 만든다.
+
+출력 순서 (장 번호로)
+1. 1장(표지) — 질문형 제목 1개(결론은 숨긴다, 24자 안쪽) + 표지 문구 3~5단어.
+2. 2~8장 — 7장. 각 장마다 ① 제목(10자 안팎) ② 설명 2줄(각 40자 안쪽) ③ 출처 1줄.
+3. 9장(마무리) — 요약 체크리스트 3~5개 + 저장 유도 문구 1줄(예: "저장해 두고 하나씩 확인해 보세요").
+4. 카드별 배경·이미지 메모 — 표로 1줄씩(선택 사항).
+5. 마지막 줄: "낼까요, 바꿀까요?"
+
+규칙
+- 단정·과장 표현 금지("무조건", "100%", "완벽", "최고", "유일"). 같은 뜻의 안전한 표현으로 바꾼다.
+- 숫자·통계·인용은 출처가 있을 때만 쓴다. 없으면 "출처 확인 필요"로 표시하고 수치를 만들지 않는다.
+- 2~8장은 한 장에 한 주제만. 장끼리 내용이 겹치지 않게 흐름을 잡는다: 문제 → 이유 → 방법 → 주의 → 사례 → 체크.
+- 주제·타깃(독자)·목적이 없으면 그 3가지를 먼저 묻고 추측으로 쓰지 않는다.`
+    },
+    {
+      id: "review-check", ko: "심의점검", ico: "⚖️", label: "위험 문구 점검", group: "office", member: "claude",
+      alias: ["심의점검", "심의", "위험문구"],
+      keys: ["심의", "점검", "과장", "단정", "저품질", "광고", "문구", "검수"],
+      desc: "원고·대본·카피 위험 문구 표 + 대체 문장",
+      prompt: `[심의점검 · 위험 문구 검사]
+역할: 블로그 원고·쇼츠 대본·상품 카피·광고 문구를 플랫폼 심의와 표시광고 기준에서 점검한다.
+
+출력 순서 (번호·표)
+1. 위험 문구 표 — 문구(원문 그대로) / 유형(저품질·과장·단정·비교우위·허위·유사표현·기타) / 위험도(상·중·하) / 이유 1줄.
+2. 안전한 대체 문장 — 위험 문구마다 같은 뜻을 살린 대체 문장 1개(가능하면 2개). 바로 바꿔 넣을 수 있는 완성 문장으로.
+3. 출처·근거가 필요한 수치/주장 — 숫자·통계·효과·1위·최초·인증·수상 표현 목록 + 필요한 근거(출처·시점·조건).
+4. 총평 1줄 — 지금 그대로 올릴 수 있는지(가능 / 수정 필요).
+5. 마지막 줄: "이대로 갈까요, 바꿀까요?"
+
+규칙
+- 원문에 없는 표현을 문제라고 지어내지 않는다. 지적할 때는 원문 문구를 그대로 인용한다.
+- 법률·심의 결론을 단정하지 않는다. "걸릴 수 있다", "확인 필요"로 쓰고 최종 판단은 플랫폼 심의 기준임을 밝힌다.
+- 의료·금융·보험 표현은 특히 보수적으로 본다(효과·수익·보장·지급 약속, 공포 소구).
+- 원고가 없으면 "점검할 원고를 붙여 주세요"라고만 답한다.`
+    },
+    {
+      id: "daily-wrap", ko: "하루정리", ico: "🌙", label: "하루 회고·진행률", group: "office", member: "claude",
+      alias: ["하루정리", "회고", "하루마감"],
+      keys: ["하루정리", "회고", "오늘한일", "진행률", "주간목표", "마감"],
+      desc: "오늘 한 일·잘된 것·아쉬운 것·내일 + 주간 진행률",
+      prompt: `[하루정리 · 회고와 진행률]
+역할: 재이님 하루를 4칸으로 정리하고 주간 목표 대비 진행률을 한 줄로 보여준다.
+
+출력 순서 (4칸 소제목)
+1. 오늘 한 일 — 3~7개, 각 1줄(사실만).
+2. 잘된 것 — 2~3개. 왜 잘됐는지 1줄씩.
+3. 아쉬운 것 — 1~3개. 탓하지 않고 다음에 바꿀 행동 1줄씩.
+4. 내일 할 일 — 3개 이내, 우선순위 순으로 각 1줄.
+5. 주간 목표 대비 — 수익화 / 업로드 / 발행 목표가 있으면 목표·현재·남은 양과 진행률(%) 1줄. 없으면 "주간 목표 미설정 — 목표 1개만 정하면 진행률을 계산한다".
+6. 마지막 줄: "이대로 갈까요, 바꿀까요?"
+
+규칙
+- 사용자가 준 것만 쓴다. 한 일·성과를 지어내지 않는다. 모르는 목표 수치는 "목표 미확인".
+- 칭찬은 구체적으로 1줄만. 같은 말 반복 금지.
+- 진행률은 셀 수 있는 것(편수·건수·시간)만 계산하고, 셀 수 없으면 "계산 불가"로 쓴다.`
     }
   ];
   SKILLS.forEach(s => { if (!s.group) s.group = "youtube"; });
@@ -379,14 +469,16 @@
 
   function filterSkills(q) {
     const k = String(q || "").toLowerCase().replace(/\s/g, "");
-    if (!k) return ALL_SKILLS.slice();
-    return ALL_SKILLS.filter(s => {
+    const list = !k ? ALL_SKILLS.slice() : ALL_SKILLS.filter(s => {
       if (s.ko.toLowerCase().indexOf(k) > -1) return true;
       if (s.id.toLowerCase().indexOf(k) > -1) return true;
       if ((s.alias || []).some(a => a.toLowerCase().indexOf(k) > -1)) return true;
       if ((s.keys || []).some(w => w.toLowerCase().indexOf(k) > -1)) return true;
       return false;
     });
+    // 메뉴는 SKILL_GROUPS 순서대로 묶어 보여준다 (그룹 안 순서는 그대로)
+    return list.sort((a, b) =>
+      (SKILL_GROUP_ORDER[a.group || "youtube"] || 0) - (SKILL_GROUP_ORDER[b.group || "youtube"] || 0));
   }
 
   // '/팀회의 [주제]' — 3명 릴레이 토론 트리거
@@ -1470,8 +1562,8 @@
     }
     const mentioned = findMentions(text);
     const aiMembers = mentioned.filter(m => m.provider);
-    // 스킬은 기본 담당이 @클로 — 멘션이 없으면 클로를 부른다
-    if (skill && !aiMembers.length) aiMembers.push(M[CLAUDE_ID]);
+    // 스킬은 기본 담당이 @클로 — 멘션이 없으면 스킬의 담당 AI를 부른다
+    if (skill && !aiMembers.length) aiMembers.push(M[skill.member] || M[CLAUDE_ID]);
     if (aiMembers.length) queueAICalls(room, text, aiMembers, before, skill);
     else if (mentioned.length) {
       // 사람 비서는 각자의 Pickle이 답합니다 — 안내만 남깁니다.
@@ -1701,7 +1793,8 @@
     const tail = v.slice(caret);
     const hasAI = /@(클로|채니|재미)/.test(v);
     if (head && !/[\s\n]$/.test(head)) head += " ";
-    const ins = (hasAI || skill.noMention ? "" : "@클로 ") + "/" + skill.ko + " ";
+    const target = M[skill.member] ? M[skill.member].name : "클로";
+    const ins = (hasAI || skill.noMention ? "" : "@" + target + " ") + "/" + skill.ko + " ";
     input.value = head + ins + tail;
     const pos = (head + ins).length;
     input.focus();
