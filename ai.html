@@ -35,7 +35,7 @@
 <pre id="log"></pre>
 </section>
 
-<script src="config.js?v=2026-12-04d"></script>
+<script src="config.js?v=2026-12-04e"></script>
 <script>
 /* 재이 비서실 — AI 전용 초경량 뷰 (CSS 0 · 이미지 0) */
 (function () {
@@ -386,6 +386,7 @@
     }
     if (head === "l" || head === "limit" || head === "limits") return viewLimits(S);
     if (head === "a" || head === "ai") {
+      lastCmd = "a";
       if (!rest) return viewAiLogs(S);
       var am = rest.match(/^(\S+)\s+([\s\S]+)$/);
       if (!am) return "[오류] 형식: a <ai> <작업> | <요약>";
@@ -396,7 +397,6 @@
       var asum = String(parts[1] || "").trim();
       if (!atask) return "[오류] 작업명이 필요합니다. 예: a gpt1 블로그 5편 제목 훅 | 제목 3안 추천";
       var byId = OWNER_BY_LABEL[label] || "app";
-      lastCmd = "a";
       return post("office/ai_logs", {
         ai: aid, task: atask.slice(0, 140), kind: "etc", summary: asum.slice(0, 260),
         status: "done", room: roomId(lastCmd.split(/\s+/)[1] || "work"), by: byId, ts: Date.now()
