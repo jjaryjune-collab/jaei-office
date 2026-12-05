@@ -35,7 +35,7 @@
 <pre id="log"></pre>
 </section>
 
-<script src="config.js?v=2026-12-05h"></script>
+<script src="config.js?v=2026-12-05i"></script>
 <script>
 /* 재이 비서실 — AI 전용 초경량 뷰 (CSS 0 · 이미지 0) */
 (function () {
@@ -48,11 +48,11 @@
   var POLL = 4000;
 
   var ROOMS = { cmd: "지휘실", meeting: "대회의실", lounge: "라운지", work: "작업실" };
-  var MEMBERS = { doa: "됴아", cherry: "체리", mom: "엄마피클", js: "지수피클", gemini: "재미", gpt1: "채니", claude: "클로" };
+  var MEMBERS = { doa: "됴아", cherry: "체리", mom: "엄마피클", js: "지수피클", happy: "해피", gemini: "재미", gpt1: "채니", claude: "클로" };
   var STATES = ["working", "idle", "meeting", "away"];
   var AI_IDS = ["gpt1", "claude", "gemini"];
   var AI_PRACTICE = { gpt1: "영문 가사·클릭 훅", claude: "블로그·보풀 대본·톤 검수", gemini: "도아·키워드·공모전 분석" };
-  var OWNER_BY_LABEL = { "체리": "cherry", "됴아": "doa", "엄마피클": "mom", "지수피클": "js" };
+  var OWNER_BY_LABEL = { "체리": "cherry", "됴아": "doa", "엄마피클": "mom", "지수피클": "js", "해피": "happy" };
 
   var token = "";
   var label = "";
@@ -318,7 +318,7 @@
       "q              로그아웃",
       "",
       "[방] cmd=1 지휘실 / meeting=2 대회의실 / lounge=3 라운지 / work=4 작업실",
-      "[비서] doa cherry mom js gemini gpt1 gpt2 claude"
+      "[비서] doa cherry mom js happy gemini gpt1 claude"
     ].join("\n");
   }
 

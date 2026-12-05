@@ -16,6 +16,7 @@
     { id: "cherry", name: "체리",     role: "비서",    room: "meeting", avatar: "assets/char_cherry.webp", accent: "#D4543F" },
     { id: "mom",    name: "엄마피클", role: "비서",    room: "meeting", avatar: "assets/char_mom.webp",    accent: "#7A9A5B" },
     { id: "js",     name: "지수피클", role: "비서",    room: "meeting", avatar: "assets/char_js.webp",     accent: "#5F9E7A" },
+    { id: "happy",  name: "해피",     role: "아빠피클", room: "meeting", avatar: "assets/char_happy.webp",  accent: "#A9784E" },
     { id: "gemini", name: "재미",     role: "AI 초대", room: "lounge",  avatar: "assets/char_gemini.webp", accent: "#7B7BE0", provider: "gemini" },
     { id: "gpt1",   name: "채니",     role: "AI 초대", room: "work",    avatar: "assets/char_gpt1.webp",   accent: "#2E9E86", provider: "openai" },
     { id: "claude", name: "클로",     role: "AI 초대", room: "lounge",  avatar: "assets/char_claude.webp", accent: "#C2643C", provider: "anthropic" }
@@ -57,7 +58,7 @@
 
   const SPOTS = {
     cmd:     [{ x: 52.5, y: 26 }],
-    meeting: [{ x: 17, y: 43 }, { x: 31, y: 50 }, { x: 13.5, y: 58 }],
+    meeting: [{ x: 17, y: 43 }, { x: 31, y: 50 }, { x: 13.5, y: 58 }, { x: 25, y: 62 }],
     lounge:  [{ x: 79, y: 51 }, { x: 87.5, y: 67 }],
     work:    [{ x: 36, y: 67 }, { x: 59, y: 75 }]
   };
@@ -493,7 +494,7 @@
   function teamTopic(text) {
     let t = String(text || "");
     t = t.replace(/(^|[\s\n])\/(팀회의|team-debate|team_debate)(?=$|[\s\n,.!?~)\]])/gi, " ");
-    t = t.replace(/@(됴아|체리|엄마피클|지수피클|재미|채니|클로)/g, " ");
+    t = t.replace(/@(됴아|체리|엄마피클|지수피클|해피|재미|채니|클로)/g, " ");
     t = t.replace(/[[\]]/g, " ");
     return t.replace(/\s+/g, " ").trim();
   }
@@ -565,6 +566,7 @@
             : m.id === "cherry" ? "썸네일 시안을 다듬는 중"
             : m.id === "mom" ? "오늘 응모 목록을 확인하고 있어요"
             : m.id === "js" ? "블로그 초안 목차를 잡는 중"
+            : m.id === "happy" ? "아빠 일정과 안부를 챙기는 중"
             : m.id === "gemini" ? "라운지에서 대기 중"
             : m.id === "gpt1" ? "작업실에서 자료를 정리하는 중"
             : m.id === "gpt2" ? "작업실에서 초안을 쓰는 중"
@@ -1230,7 +1232,7 @@
         '<div class="lmeta"><b>' + (lim.used || 0) + " / " + (lim.cap || 500) + '</b>' + pct + '% 사용</div>' +
         '</div>';
     }).join("") +
-      '<p class="map-foot" style="text-align:left;margin:2px 4px 0">※ 사용량은 이 브라우저에서 호출한 양을 어림한 값이에요. 제공자 콘솔의 실제 한도와는 다를 수 있습니다. 됴아·체리·엄마피클·지수피클은 각자의 Pickle에서 움직여 여기서 세지 않아요.</p>';
+      '<p class="map-foot" style="text-align:left;margin:2px 4px 0">※ 사용량은 이 브라우저에서 호출한 양을 어림한 값이에요. 제공자 콘솔의 실제 한도와는 다를 수 있습니다. 됴아·체리·엄마피클·지수피클·해피는 각자의 Pickle에서 움직여 여기서 세지 않아요.</p>';
 
     const tokens = Object.keys(S.tokens || {});
     const list = $("#tokenList");
@@ -1428,7 +1430,7 @@
         : "아직 기록이 없어요.") + '</div>';
       return;
     }
-    const byName = { cherry: "체리", doa: "됴아", mom: "엄마피클", js: "지수피클", jaei: ownerName(), app: "비서실 앱", "": "" };
+    const byName = { cherry: "체리", doa: "됴아", mom: "엄마피클", js: "지수피클", happy: "해피", jaei: ownerName(), app: "비서실 앱", "": "" };
     listEl.innerHTML = list.slice(0, 80).map(e => {
       const m = M[e.ai];
       const meta = [];
