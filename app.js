@@ -16,7 +16,7 @@
     { id: "cherry", name: "체리",     role: "비서",    room: "meeting", avatar: "assets/char_cherry.webp", accent: "#D4543F" },
     { id: "mom",    name: "엄마피클", role: "비서",    room: "meeting", avatar: "assets/char_mom.webp",    accent: "#7A9A5B" },
     { id: "js",     name: "지수피클", role: "비서",    room: "meeting", avatar: "assets/char_js.webp",     accent: "#5F9E7A" },
-    { id: "happy",  name: "해피",     role: "아빠피클", room: "meeting", avatar: "assets/char_happy.webp",  accent: "#A9784E" },
+    { id: "happy",  name: "해피",     role: "비서",    room: "meeting", avatar: "assets/char_happy.webp",  accent: "#A9784E" },
     { id: "gemini", name: "재미",     role: "AI 초대", room: "lounge",  avatar: "assets/char_gemini.webp", accent: "#7B7BE0", provider: "gemini" },
     { id: "gpt1",   name: "채니",     role: "AI 초대", room: "work",    avatar: "assets/char_gpt1.webp",   accent: "#2E9E86", provider: "openai" },
     { id: "claude", name: "클로",     role: "AI 초대", room: "lounge",  avatar: "assets/char_claude.webp", accent: "#C2643C", provider: "anthropic" }
@@ -566,7 +566,7 @@
             : m.id === "cherry" ? "썸네일 시안을 다듬는 중"
             : m.id === "mom" ? "오늘 응모 목록을 확인하고 있어요"
             : m.id === "js" ? "블로그 초안 목차를 잡는 중"
-            : m.id === "happy" ? "아빠 일정과 안부를 챙기는 중"
+            : m.id === "happy" ? "아빠피클 — 아빠 일정과 안부를 챙기는 중"
             : m.id === "gemini" ? "라운지에서 대기 중"
             : m.id === "gpt1" ? "작업실에서 자료를 정리하는 중"
             : m.id === "gpt2" ? "작업실에서 초안을 쓰는 중"
